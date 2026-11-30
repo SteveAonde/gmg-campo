@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.5.0';
+const VERSAO = '1.6.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -38,7 +38,7 @@ function correcoes(v) {
 
 // ------------------------------------------------------------------ Vistoria registrada na planilha
 const SIT_INV = Object.fromEntries(Object.entries(SIT).map(([k, v]) => [v, k]));
-const catDeRotulo = (l) => CFG.FOTOS.find((c) => c.l === l || c.lSem === l)?.k || 'outras';
+const catDeRotulo = (l) => CFG.FOTOS.find((c) => c.l === l || c.lSem === l || (c.alias || []).includes(l))?.k || 'outras';
 function isoDeBR(s) {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(String(s || '').trim());
   if (!m) return s ? String(s) : agoraISO();
@@ -578,7 +578,7 @@ async function abrirVistoria(id, opts = {}) {
       <button class="btn ghost" data-act="voltar">← Voltar</button>
       <span class="badge ${v.status}">${{ rascunho: 'Rascunho', pendente: 'A enviar', enviada: 'Enviada' }[v.status]}</span>
     </div>
-    ${v.status === 'enviada' ? `<p class="card small muted mt0">Somente visualização. Registrada em ${fmtData(v.finalizadoEm)}${v.tecnicoRegistro ? ' por ' + esc(v.tecnicoRegistro) : ''}.${S.podeReabrir ? ' Para alterar, toque em "Reabrir para edição": ao reenviar, a mesma linha da planilha será atualizada.' : ''}${v.pastaUrl ? ` <a href="${esc(v.pastaUrl)}" target="_blank" rel="noopener">Ver fotos no Drive ↗</a>` : ''}</p>` : ''}
+    ${v.status === 'enviada' ? `<p class="card small muted mt0">Somente visualização. Registrada em ${fmtData(v.finalizadoEm)}${v.tecnicoRegistro ? ' por ' + esc(v.tecnicoRegistro) : ''}.${S.podeReabrir ? ' Para alterar, toque em "Reabrir para edição": ao reenviar, a mesma linha da planilha será atualizada.' : ''}</p>` : ''}
     <section class="card">
       <h2 class="mt0">Identificação</h2>
       <label class="campo">Estação (UF-LOC-EST) <b class="req">*</b>
@@ -600,7 +600,7 @@ async function abrirVistoria(id, opts = {}) {
       </details>`).join('')}
     <section class="card">
       <h2 class="mt0">Fotos</h2>
-      <p class="muted small">Obrigatórias (*): GMG, placa de identificação, USCA e tanque. Se não houver mais GMG, fotografe o local onde ficava ou a carcaça que sobrou. Use "Outras" para o que for relevante. Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
+      <p class="muted small">Tire as fotos do GMG, da placa de identificação e, se ainda existirem, da USCA e do tanque. Se não houver mais GMG, fotografe o local onde ficava ou a carcaça que sobrou. Use "Outras" para o que for relevante. Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
       <div id="fotos"></div>
     </section>
     <div class="acoes">
@@ -744,7 +744,7 @@ async function renderFotos() {
     return `<div class="fotocat ${ob ? 'obrig' : ''} ${ob && !tot ? 'falta' : ''}">
       <div class="row between"><span>${esc(rotuloFoto(cat, S.v))}${ob ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${tot || ''}</span></div>
       ${tot ? `<div class="thumbs">${fsv.map((f) => `
-        <figure class="th"><a class="th-drive" href="${esc(f.link)}" target="_blank" rel="noopener">☁<br>Ver no Drive</a>
+        <figure class="th"><div class="th-drive">☁<br>Foto enviada</div>
           <figcaption>já enviada</figcaption></figure>`).join('')}${fs.map((f) => `
         <figure class="th">
           <img src="${f.thumb}" alt="" data-act="verfoto" data-id="${f.id}">

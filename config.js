@@ -48,15 +48,14 @@ window.APP_CONFIG = {
     { id: 'obs', titulo: 'Observações', campos: [{ k: 'observacoes', l: 'Observações gerais', t: 'textarea' }] },
   ],
 
-  // Categorias de foto (cada uma aceita várias fotos).
-  // req = obrigatória para finalizar
-  // soPresente = obrigatória só quando o GMG está presente no local
+  // Categorias de foto (cada uma aceita várias fotos; nenhuma é obrigatória).
   // lSem = texto usado quando não há mais GMG no local
+  // alias = nomes antigos da categoria (para reconhecer fotos já enviadas)
   FOTOS: [
-    { k: 'visao_geral', l: 'GMG – visão geral', lSem: 'Local onde ficava o GMG / carcaça que sobrou', req: true },
-    { k: 'placa_gmg', l: 'Placa de identificação do GMG', req: true, soPresente: true },
-    { k: 'usca', l: 'USCA (painel completo)', req: true, soPresente: true },
-    { k: 'tanque', l: 'Tanque de combustível', req: true, soPresente: true },
+    { k: 'visao_geral', l: 'GMG – visão geral', lSem: 'Local onde ficava o GMG / carcaça que sobrou' },
+    { k: 'placa_gmg', l: 'Placa de identificação do GMG' },
+    { k: 'usca', l: 'USCA – painel completo (se ainda existir)', alias: ['USCA (painel completo)'] },
+    { k: 'tanque', l: 'Tanque de combustível (se ainda existir)', alias: ['Tanque de combustível'] },
     { k: 'outras', l: 'Outras (fotos relevantes: avarias, vazamentos, placas etc.)' },
   ],
 };
