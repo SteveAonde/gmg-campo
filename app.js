@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.4.0';
+const VERSAO = '1.5.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -34,6 +34,58 @@ function situacao(it, v) {
 function correcoes(v) {
   return CFG.CONFERIR.filter((it) => situacao(it, v) === 'corr')
     .map((it) => `${it.l}: "${itemBase(it, v)}" → "${v.dados[it.k] ?? ''}"`);
+}
+
+// ------------------------------------------------------------------ Vistoria registrada na planilha
+const SIT_INV = Object.fromEntries(Object.entries(SIT).map(([k, v]) => [v, k]));
+const catDeRotulo = (l) => CFG.FOTOS.find((c) => c.l === l || c.lSem === l)?.k || 'outras';
+function isoDeBR(s) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(String(s || '').trim());
+  if (!m) return s ? String(s) : agoraISO();
+  return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).toISOString();
+}
+const numBR = (x) => { const n = Number(String(x ?? '').replace(/\./g, (c, i, t) => (t.includes(',') ? '' : c)).replace(',', '.')); return isNaN(n) || x === '' ? null : n; };
+
+// Monta a vistoria do app a partir da linha da planilha (mesmo ID → reenviar atualiza a mesma linha)
+function vistoriaDoServidor(r) {
+  const L = r.linha;
+  const dados = {}, conf = {};
+  for (const it of CFG.CONFERIR) {
+    const sit = SIT_INV[L[`${it.l} – situação`]];
+    if (sit) { conf[it.k] = sit; dados[it.k] = L[`${it.l} – campo`] ?? ''; }
+  }
+  for (const sec of CFG.SECOES) for (const c of sec.campos) { const x = L[`${sec.titulo} – ${c.l}`]; if (x != null) dados[c.k] = x; }
+  const lat = numBR(L['Latitude']), lon = numBR(L['Longitude']);
+  const est = String(L['Estação']).toUpperCase(), n = Number(L['GMG nº']) || 1;
+  return {
+    id: r.id, status: 'enviada', origem: 'planilha', estacao: est, gmgNum: n,
+    criadoEm: isoDeBR(L['Criado em']), finalizadoEm: isoDeBR(L['Finalizado em']), atualizadoEm: isoDeBR(L['Finalizado em']),
+    enviadaEm: isoDeBR(L['Recebido em']), gps: lat != null && lon != null ? { lat, lon, acc: numBR(L['Precisão GPS (m)']) || 0 } : null,
+    dados, conf, edit: {}, confChave: est + '#' + n, enviadoDados: true, pastaUrl: L['Pasta de fotos'] || '',
+    tecnicoRegistro: L['Técnico nome'] || '',
+    fotosServidor: (r.fotos || []).map((f) => ({ ...f, k: catDeRotulo(f.categoria) })),
+  };
+}
+
+// Abre a vistoria já registrada de uma estação concluída (só visualização, com opção de reabrir)
+async function abrirConcluida(est, n) {
+  const local = (await DB.all('vistorias')).filter((v) => v.estacao === est && Number(v.gmgNum) === n && v.status === 'enviada')
+    .sort((a, b) => (b.finalizadoEm || '').localeCompare(a.finalizadoEm || ''))[0];
+  if (navigator.onLine) {
+    try {
+      toast('Carregando a vistoria registrada…', 2000);
+      const j = await api('buscar', { estacao: est, gmgNum: n });
+      if (j.vistoria) {
+        const v = vistoriaDoServidor(j.vistoria);
+        const ant = await DB.get('vistorias', v.id);
+        if (ant && ant.status !== 'enviada') return abrirVistoria(ant.id);      // já reaberta neste aparelho
+        await DB.put('vistorias', v);
+        return abrirVistoria(v.id, { podeReabrir: true });
+      }
+    } catch (e) { if (!local) return toast('Não foi possível carregar a vistoria: ' + e.message, 5000); }
+  }
+  if (local) return abrirVistoria(local.id, { podeReabrir: true });
+  toast('Sem internet: a vistoria registrada desta estação não está neste aparelho. Tente novamente com internet.', 6000);
 }
 
 // ------------------------------------------------------------------ IndexedDB
@@ -501,10 +553,10 @@ async function novaVistoria(estacao = '', gmgNum = 1) {
   abrirVistoria(v.id);
 }
 
-async function abrirVistoria(id) {
+async function abrirVistoria(id, opts = {}) {
   const v = await DB.get('vistorias', id);
   if (!v) return renderHome();
-  S.view = 'form'; S.v = v;
+  S.view = 'form'; S.v = v; S.podeReabrir = !!opts.podeReabrir;
   const ro = v.status !== 'rascunho';
   if (!ro) GPS.start();
 
@@ -526,6 +578,7 @@ async function abrirVistoria(id) {
       <button class="btn ghost" data-act="voltar">← Voltar</button>
       <span class="badge ${v.status}">${{ rascunho: 'Rascunho', pendente: 'A enviar', enviada: 'Enviada' }[v.status]}</span>
     </div>
+    ${v.status === 'enviada' ? `<p class="card small muted mt0">Somente visualização. Registrada em ${fmtData(v.finalizadoEm)}${v.tecnicoRegistro ? ' por ' + esc(v.tecnicoRegistro) : ''}.${S.podeReabrir ? ' Para alterar, toque em "Reabrir para edição": ao reenviar, a mesma linha da planilha será atualizada.' : ''}${v.pastaUrl ? ` <a href="${esc(v.pastaUrl)}" target="_blank" rel="noopener">Ver fotos no Drive ↗</a>` : ''}</p>` : ''}
     <section class="card">
       <h2 class="mt0">Identificação</h2>
       <label class="campo">Estação (UF-LOC-EST) <b class="req">*</b>
@@ -552,8 +605,9 @@ async function abrirVistoria(id) {
     </section>
     <div class="acoes">
       ${ro ? `
-        ${v.pastaUrl ? `<a class="btn" href="${esc(v.pastaUrl)}" target="_blank" rel="noopener">Pasta no Drive</a>` : ''}
-        <button class="btn" data-act="reabrir">Reabrir para edição</button>`
+        ${v.status === 'pendente' || S.podeReabrir
+          ? `<button class="btn" data-act="voltar">Cancelar</button><button class="btn primary" data-act="reabrir">Reabrir para edição</button>`
+          : `<button class="btn primary" data-act="voltar">Voltar</button>`}`
       : `
         <button class="btn danger ghost" data-act="excluir">Excluir</button>
         <button class="btn primary" data-act="finalizar">Finalizar ✓</button>`}
@@ -684,10 +738,14 @@ async function renderFotos() {
   fotos.sort((a, b) => a.capturadaEm.localeCompare(b.capturadaEm));
   el.innerHTML = CFG.FOTOS.map((cat) => {
     const fs = fotos.filter((f) => f.categoria === cat.k);
+    const fsv = (S.v.fotosServidor || []).filter((f) => f.k === cat.k);
     const ob = fotoObrigatoria(cat, S.v);
-    return `<div class="fotocat ${ob ? 'obrig' : ''} ${ob && !fs.length ? 'falta' : ''}">
-      <div class="row between"><span>${esc(rotuloFoto(cat, S.v))}${ob ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${fs.length || ''}</span></div>
-      ${fs.length ? `<div class="thumbs">${fs.map((f) => `
+    const tot = fs.length + fsv.length;
+    return `<div class="fotocat ${ob ? 'obrig' : ''} ${ob && !tot ? 'falta' : ''}">
+      <div class="row between"><span>${esc(rotuloFoto(cat, S.v))}${ob ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${tot || ''}</span></div>
+      ${tot ? `<div class="thumbs">${fsv.map((f) => `
+        <figure class="th"><a class="th-drive" href="${esc(f.link)}" target="_blank" rel="noopener">☁<br>Ver no Drive</a>
+          <figcaption>já enviada</figcaption></figure>`).join('')}${fs.map((f) => `
         <figure class="th">
           <img src="${f.thumb}" alt="" data-act="verfoto" data-id="${f.id}">
           <figcaption>${f.enviada ? '☁ enviada' : (f.pos ? '📍' : '⚠ sem GPS')}</figcaption>
@@ -732,7 +790,7 @@ function validar(v, fotos) {
   }
   const avisos = [];
   if (!v.gps) avisos.push('Posição GPS da vistoria não registrada');
-  for (const cat of CFG.FOTOS) if (fotoObrigatoria(cat, v) && !fotos.some((f) => f.categoria === cat.k)) faltas.push('Foto: ' + rotuloFoto(cat, v));
+  for (const cat of CFG.FOTOS) if (fotoObrigatoria(cat, v) && !fotos.some((f) => f.categoria === cat.k) && !(v.fotosServidor || []).some((f) => f.k === cat.k)) faltas.push('Foto: ' + rotuloFoto(cat, v));
   return { faltas, avisos };
 }
 
@@ -752,14 +810,10 @@ document.addEventListener('click', async (ev) => {
         const r = lv.find((v) => v.status === 'rascunho');
         if (r) return abrirVistoria(r.id);
         const e = S.estMap.get(id);
-        const feitos = new Set([...lv.map((v) => Number(v.gmgNum)), ...(e?.feitos || []).map((f) => Number(f.n))]);
+        const feitos = new Set([...lv.filter((v) => v.status !== 'rascunho').map((v) => Number(v.gmgNum)), ...(e?.feitos || []).map((f) => Number(f.n))]);
         let n = 1;
         while (feitos.has(n) && n < (e?.qtd || 1)) n++;
-        if (feitos.has(n)) {
-          const f = (e?.feitos || []).find((x) => Number(x.n) === n);
-          const quem = f ? ` (registro na planilha${f.em ? ' em ' + String(f.em).slice(0, 10) : ''}${f.tec ? ' por ' + f.tec : ''})` : ' neste aparelho';
-          if (!await dialogo(`O GMG ${n} desta estação já foi vistoriado${quem}. Fazer uma nova vistoria?`, { ok: 'Nova vistoria', cancelar: 'Cancelar' })) return;
-        }
+        if (feitos.has(n)) return abrirConcluida(id, 1);
         return novaVistoria(id, n);
       }
       case 'conf-ok': case 'conf-corr': case 'conf-ni': case 'conf-alt': case 'conf-salvar': {
@@ -816,7 +870,7 @@ document.addEventListener('click', async (ev) => {
       case 'reabrir':
         if (S.syncing) { toast('Aguarde o envio em andamento terminar.'); return; }
         if (!await dialogo('Reabrir para edição? Ao finalizar de novo, os dados serão reenviados e a linha na planilha será atualizada.', { ok: 'Reabrir', cancelar: 'Cancelar' })) return;
-        S.v.status = 'rascunho'; S.v.enviadoDados = false; S.v.atualizadoEm = agoraISO();
+        S.v.status = 'rascunho'; S.v.enviadoDados = false; S.v.erroEnvio = null; S.v.atualizadoEm = agoraISO();
         await DB.put('vistorias', S.v);
         return abrirVistoria(S.v.id);
       case 'finalizar': {
