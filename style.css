@@ -98,3 +98,4 @@ details.sec > summary > span:first-child { flex: 1; }
 .ci-base { font-size: 14px; margin: 2px 0 6px; }
 .ci input { margin: 4px 0 6px; }
 .ci .row.gap { margin-top: 4px; }
+.btn { white-space: nowrap; }

@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.3.2';
+const VERSAO = '1.4.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -14,6 +14,7 @@ const CAT_LABEL = Object.fromEntries(CFG.FOTOS.map((f) => [f.k, f.l]));
 const CAMPOS = CFG.SECOES.flatMap((s) => s.campos.map((c) => ({ ...c, secao: s.titulo })));
 const norm = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const SEM_INFO = /N[AÃ]O (INFORMADO|FOTOGRAFADO)|LEVANTAR|^-+$/i;
+const listaCompleta = () => S.estacoes.length > 0 && S.estacoes.every((e) => 'tec' in e && 'gmgs' in e);
 const dataBR = (s) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(s || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : (s || '9999'); };
 
 // Dado da base (aba GMG_BASE) para a estação/GMG da vistoria
@@ -316,7 +317,7 @@ async function sincronizar(manual) {
     }
     S.ultimaSync = agoraISO();
     await DB.put('meta', S.ultimaSync, 'ultimaSync');
-    if (navigator.onLine && (!S.estAtualizadoEm || Date.now() - new Date(S.estAtualizadoEm) > 3600e3 || !S.estacoes.some((e) => e.gmgs))) await baixarEstacoes(true);
+    if (navigator.onLine && (!S.estAtualizadoEm || Date.now() - new Date(S.estAtualizadoEm) > 3600e3 || !listaCompleta())) await baixarEstacoes(true);
   } finally {
     S.syncing = false; setSyncMsg('');
     atualizarRede();
@@ -437,7 +438,8 @@ async function renderHome() {
     .sort((a, b) => dataBR(a.data).localeCompare(dataBR(b.data)) || a.id.localeCompare(b.id));
   const statusEst = (e) => {
     const lv = vs.filter((v) => v.estacao === e.id);
-    const env = new Set(lv.filter((v) => v.status === 'enviada').map((v) => v.gmgNum)).size;
+    const feitosSet = new Set([...lv.filter((v) => v.status === 'enviada').map((v) => Number(v.gmgNum)), ...(e.feitos || []).map((f) => Number(f.n))]);
+    const env = feitosSet.size;
     const qtd = e.qtd || 1;
     if (env >= qtd) return ['enviada', 'Concluída'];
     if (lv.some((v) => v.status === 'pendente')) return ['pendente', 'A enviar'];
@@ -454,10 +456,15 @@ async function renderHome() {
         return `<button class="item" data-act="iniciar" data-est="${esc(e.id)}">
           <div class="item-main"><strong>${esc(e.id)}</strong>
             <div class="muted small">${esc(e.loc || '')}${e.data ? ' · prevista ' + esc(e.data) : ''}</div>
-            <div class="muted small">${e.qtd > 1 ? e.qtd + ' GMG · ' : ''}${pot ? pot + ' kVA' : ''}</div></div>
+            <div class="muted small">${e.qtd > 1 ? e.qtd + ' GMG · ' : ''}${pot ? pot + ' kVA' : ''}</div>
+            ${(e.feitos || []).length ? `<div class="ok small">✓ Na planilha: ${e.feitos.map((f) => `GMG ${f.n}${f.em ? ' em ' + esc(String(f.em).slice(0, 10)) : ''}${f.tec ? ' por ' + esc(f.tec) : ''}`).join('; ')}</div>` : ''}</div>
           <span class="badge ${cls || 'afazer'}">${txt}</span></button>`;
       }).join('')}</div>
-    </details>` : '';
+    </details>`
+    : !S.estacoes.length ? ''
+    : !listaCompleta()
+      ? `<section class="card small"><b>Minhas estações</b><p class="aviso">A lista deste aparelho está desatualizada. Com internet, toque em "Atualizar lista" abaixo.</p></section>`
+      : `<section class="card small"><b>Minhas estações</b><p class="muted">Nenhuma estação designada à matrícula ${esc(S.user.matricula)} na planilha. Use "Nova vistoria" e digite o código da estação.</p></section>`;
 
   app().innerHTML = `
     <section class="card sync ${pend.length ? 'has-pend' : ''}">
@@ -566,7 +573,7 @@ function renderConf() {
   const chave = v.estacao + '#' + v.gmgNum;
   if (!ro && v.confChave && v.confChave !== chave && Object.keys(v.conf).length) {   // trocou estação/GMG: reinicia
     for (const it of CFG.CONFERIR) delete v.dados[it.k];
-    v.conf = {};
+    v.conf = {}; v.edit = {};
   }
   if (v.confChave !== chave) { v.confChave = chave; if (!ro) salvarVistoria(); }
   if (!CFG.PADRAO_ESTACAO.test(v.estacao || '')) {
@@ -583,7 +590,8 @@ function renderConf() {
     ? 'A lista de estações deste aparelho está sem os dados da planilha GMG_BASE. Com internet, volte à tela inicial e toque em "Atualizar lista". Se continuar, avise o coordenador (servidor desatualizado).'
     : 'Este GMG não está na planilha GMG_BASE. Levante os itens em campo.';
   const feitos = CFG.CONFERIR.filter((it) => v.conf[it.k]).length;
-  const proximo = ro ? null : CFG.CONFERIR.find((it) => !v.conf[it.k]);
+  v.edit ||= {};
+  const proximo = ro ? null : CFG.CONFERIR.find((it) => !v.conf[it.k] || v.edit[it.k]);
   el.innerHTML = `
     <div class="row between"><h2 class="mt0">Conferência com a planilha</h2><span class="muted small">${feitos}/${CFG.CONFERIR.length}</span></div>
     <p class="muted small mt0">${temBase ? 'Para cada item, confirme o valor da planilha ou corrija conforme a placa/equipamento.' : `<span class="aviso">${semBase}</span>`}</p>
@@ -591,7 +599,7 @@ function renderConf() {
       const bv = itemBase(it, v);
       const st = situacao(it, v);
       const val = v.dados[it.k] ?? '';
-      const editando = v.conf[it.k] === 'corr' || v.conf[it.k] === 'lev';
+      const editando = (v.conf[it.k] === 'corr' || v.conf[it.k] === 'lev') && v.edit[it.k];
       let corpo;
       if (!v.conf[it.k]) {
         corpo = ro ? '<div class="muted">Não conferido</div>' : `<div class="row gap">
@@ -602,14 +610,15 @@ function renderConf() {
       } else if (editando && !ro) {
         corpo = `<input data-ck="${it.k}" ${it.t === 'number' ? 'inputmode="decimal"' : 'autocapitalize="characters"'} ${it.sug ? `list="sug-${it.k}"` : ''} value="${esc(val)}" placeholder="Valor encontrado em campo">
           ${it.sug ? `<datalist id="sug-${it.k}">${it.sug.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}
-          <div class="row between small"><span class="aviso">${bv ? 'Corrigindo o valor da planilha' : 'Levantado em campo'}</span>
-          <button class="btn small ghost" data-act="conf-alt" data-k="${it.k}">Desfazer</button></div>`;
+          <div class="row between small"><span class="aviso">${bv ? 'Corrigindo o valor da planilha' : 'Valor levantado em campo'}</span>
+          <span class="row" style="gap:8px"><button class="btn small ghost" data-act="conf-alt" data-k="${it.k}">Cancelar</button>
+          <button class="btn small primary" data-act="conf-salvar" data-k="${it.k}">✓ OK</button></span></div>`;
       } else {
         const txt = st === 'ni' ? 'Não identificado em campo' : `${SIT[st]}: <b>${esc(val)}</b>`;
         corpo = `<div class="row between"><span class="${st === 'ok' ? 'ok' : st === 'ni' ? 'muted' : 'aviso'}">${st === 'ok' ? '✓ ' : ''}${txt}</span>
           ${ro ? '' : `<button class="btn small ghost" data-act="conf-alt" data-k="${it.k}">Alterar</button>`}</div>`;
       }
-      return `<div class="ci ${v.conf[it.k] ? 'feito' : ''} ${proximo === it ? 'atual' : ''} ${!ro && !v.conf[it.k] && proximo !== it ? 'espera' : ''}">
+      return `<div class="ci ${v.conf[it.k] && !v.edit[it.k] ? 'feito' : ''} ${proximo === it ? 'atual' : ''} ${!ro && !v.conf[it.k] && proximo !== it ? 'espera' : ''}">
         <div class="ci-lab">${esc(it.l)}</div>
         <div class="ci-base">Planilha: ${bv ? `<b>${esc(bv)}</b>` : '<span class="muted">sem informação</span>'}</div>
         ${corpo}</div>`;
@@ -713,6 +722,7 @@ function validar(v, fotos) {
     const st = v.conf?.[it.k];
     if (gmgAusente(v)) break;                       // sem GMG no local: conferência opcional
     if (!st) faltas.push(`Conferir: ${it.l}`);
+    else if (v.edit?.[it.k]) faltas.push(`Confirmar (OK) a correção: ${it.l}`);
     else if ((st === 'corr' || st === 'lev') && String(v.dados[it.k] ?? '').trim() === '') faltas.push(`Informar valor: ${it.l}`);
   }
   for (const s of CFG.SECOES) for (const c of s.campos) if (c.req && (v.dados[c.k] ?? '') === '') faltas.push(`${s.titulo}: ${c.l}`);
@@ -742,20 +752,30 @@ document.addEventListener('click', async (ev) => {
         const r = lv.find((v) => v.status === 'rascunho');
         if (r) return abrirVistoria(r.id);
         const e = S.estMap.get(id);
-        const feitos = new Set(lv.map((v) => Number(v.gmgNum)));
+        const feitos = new Set([...lv.map((v) => Number(v.gmgNum)), ...(e?.feitos || []).map((f) => Number(f.n))]);
         let n = 1;
         while (feitos.has(n) && n < (e?.qtd || 1)) n++;
-        if (feitos.has(n) && !await dialogo(`Já existe vistoria do GMG ${n} desta estação neste aparelho. Criar outra?`, { ok: 'Criar', cancelar: 'Cancelar' })) return;
+        if (feitos.has(n)) {
+          const f = (e?.feitos || []).find((x) => Number(x.n) === n);
+          const quem = f ? ` (registro na planilha${f.em ? ' em ' + String(f.em).slice(0, 10) : ''}${f.tec ? ' por ' + f.tec : ''})` : ' neste aparelho';
+          if (!await dialogo(`O GMG ${n} desta estação já foi vistoriado${quem}. Fazer uma nova vistoria?`, { ok: 'Nova vistoria', cancelar: 'Cancelar' })) return;
+        }
         return novaVistoria(id, n);
       }
-      case 'conf-ok': case 'conf-corr': case 'conf-ni': case 'conf-alt': {
+      case 'conf-ok': case 'conf-corr': case 'conf-ni': case 'conf-alt': case 'conf-salvar': {
         const it = CFG.CONFERIR.find((x) => x.k === b.dataset.k);
-        S.v.conf ||= {};
+        S.v.conf ||= {}; S.v.edit ||= {};
         const bv = itemBase(it, S.v);
-        if (act === 'conf-ok') { S.v.conf[it.k] = 'ok'; S.v.dados[it.k] = bv; }
-        else if (act === 'conf-corr') { S.v.conf[it.k] = bv ? 'corr' : 'lev'; S.v.dados[it.k] = bv; }
-        else if (act === 'conf-ni') { S.v.conf[it.k] = 'ni'; S.v.dados[it.k] = ''; }
-        else { delete S.v.conf[it.k]; }
+        if (act === 'conf-salvar') {
+          const el = document.querySelector(`[data-ck="${it.k}"]`);
+          const val = (el ? el.value : S.v.dados[it.k] ?? '').trim();
+          if (!val) { toast('Digite o valor encontrado, ou toque em Cancelar.'); el?.focus(); return; }
+          S.v.dados[it.k] = val; delete S.v.edit[it.k];
+        }
+        else if (act === 'conf-ok') { S.v.conf[it.k] = 'ok'; S.v.dados[it.k] = bv; delete S.v.edit[it.k]; }
+        else if (act === 'conf-corr') { S.v.conf[it.k] = bv ? 'corr' : 'lev'; S.v.dados[it.k] = bv; S.v.edit[it.k] = true; }
+        else if (act === 'conf-ni') { S.v.conf[it.k] = 'ni'; S.v.dados[it.k] = ''; delete S.v.edit[it.k]; }
+        else { delete S.v.conf[it.k]; delete S.v.edit[it.k]; }
         salvarVistoria(); renderConf();
         if (act === 'conf-corr') { const el = document.querySelector(`[data-ck="${it.k}"]`); el?.focus(); el?.select?.(); }
         else document.querySelector('.ci.atual')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -829,6 +849,9 @@ document.addEventListener('input', (ev) => {
   else if (t.dataset.ck) { S.v.dados[t.dataset.ck] = t.value; }
   else return;
   salvarVistoria();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target.dataset?.ck) { ev.preventDefault(); document.querySelector(`[data-act="conf-salvar"][data-k="${ev.target.dataset.ck}"]`)?.click(); }
 });
 document.addEventListener('change', (ev) => {
   if (ev.target.id === 'gmgNum' && S.v) { S.v.gmgNum = Number(ev.target.value); salvarVistoria(); atualizarEstInfo(); renderConf(); }
