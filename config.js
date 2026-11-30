@@ -3,7 +3,7 @@
 // =====================================================================
 window.APP_CONFIG = {
   // URL do Web App do Google Apps Script (termina em /exec)
-  API_URL: 'https://script.google.com/macros/s/AKfycbxQmfSxm1zNq9wtEieaLD056stDDYuD5JRuXRV2XrfobJh3o_kQIGpLfkNgQ13jGABn/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbyPqe2-0icdunfHQOiOz-e8iao1fwBf-1btInJngh16O9ggbku5v7SdGNS7pD2bk4FU/exec',
 
   // Formato do ID da estação: UF-LOC-EST (ex.: MG-PCS-MOR)
   PADRAO_ESTACAO: /^[A-Z]{2}-[A-Z0-9]{2,5}-[A-Z0-9]{2,5}$/,
@@ -40,25 +40,23 @@ window.APP_CONFIG = {
 
   // Campos livres adicionais (opcionais)
   SECOES: [
+    {
+      id: 'sit', titulo: 'Situação do GMG', topo: true, campos: [
+        { k: 'gmg_situacao', l: 'GMG no local', t: 'select', req: true, op: ['Sim, GMG presente', 'Não – GMG removido (só o local)', 'Só a carcaça / sucata'] },
+      ]
+    },
     { id: 'obs', titulo: 'Observações', campos: [{ k: 'observacoes', l: 'Observações gerais', t: 'textarea' }] },
   ],
 
   // Categorias de foto (cada uma aceita várias fotos).
-  // req = obrigatória para finalizar; dispensa = não obrigatória quando o campo tem o valor indicado
+  // req = obrigatória para finalizar
+  // soPresente = obrigatória só quando o GMG está presente no local
+  // lSem = texto usado quando não há mais GMG no local
   FOTOS: [
-    { k: 'visao_geral', l: 'GMG – visão geral', req: true },
-    { k: 'placa_gmg', l: 'Placa de identificação do GMG', req: true },
-    { k: 'usca', l: 'USCA (painel completo)', req: true },
-    { k: 'tanque', l: 'Tanque de combustível', req: true },
-    { k: 'placa_motor', l: 'Placa do motor' },
-    { k: 'motor', l: 'Motor' },
-    { k: 'usca_tela', l: 'USCA – tela / alarmes' },
-    { k: 'nivel_tanque', l: 'Indicador de nível do tanque' },
-    { k: 'placa_alternador', l: 'Placa do alternador' },
-    { k: 'horimetro', l: 'Horímetro' },
-    { k: 'baterias', l: 'Baterias' },
-    { k: 'qta', l: 'QTA' },
-    { k: 'fachada', l: 'Fachada / acesso da estação' },
-    { k: 'outras', l: 'Outras (avarias, vazamentos etc.)' },
+    { k: 'visao_geral', l: 'GMG – visão geral', lSem: 'Local onde ficava o GMG / carcaça que sobrou', req: true },
+    { k: 'placa_gmg', l: 'Placa de identificação do GMG', req: true, soPresente: true },
+    { k: 'usca', l: 'USCA (painel completo)', req: true, soPresente: true },
+    { k: 'tanque', l: 'Tanque de combustível', req: true, soPresente: true },
+    { k: 'outras', l: 'Outras (fotos relevantes: avarias, vazamentos, placas etc.)' },
   ],
 };
