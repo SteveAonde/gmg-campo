@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.2.0';
+const VERSAO = '1.3.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -258,7 +258,7 @@ function montarPayloadVistoria(v) {
     conf.push({ k: it.k + '_sit', l: `${it.l} – situação`, v: SIT[st] || '' });
   }
   const corr = correcoes(v);
-  conf.push({ k: 'conf_corr', l: 'Correções', v: corr.length ? corr.join(' | ') : 'Nenhuma' });
+  conf.push({ k: 'conf_corr', l: 'Correções', v: gmgAusente(v) ? 'Não se aplica (GMG ausente)' : corr.length ? corr.join(' | ') : 'Nenhuma' });
   campos.unshift(...conf);
   return {
     id: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
@@ -292,7 +292,7 @@ async function sincronizar(manual) {
           const r = await api('foto', {
             foto: {
               id: f.id, vistoriaId: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
-              categoria: CAT_LABEL[f.categoria] || f.categoria, capturadaEm: f.capturadaEm,
+              categoria: rotuloCat(f.categoria, v), capturadaEm: f.capturadaEm,
               pos: f.pos, base64: b64,
             },
           }, 180000);
@@ -312,7 +312,7 @@ async function sincronizar(manual) {
     }
     S.ultimaSync = agoraISO();
     await DB.put('meta', S.ultimaSync, 'ultimaSync');
-    if (navigator.onLine && (!S.estAtualizadoEm || Date.now() - new Date(S.estAtualizadoEm) > 12 * 3600e3)) await baixarEstacoes(true);
+    if (navigator.onLine && (!S.estAtualizadoEm || Date.now() - new Date(S.estAtualizadoEm) > 3600e3 || !S.estacoes.some((e) => e.gmgs))) await baixarEstacoes(true);
   } finally {
     S.syncing = false; setSyncMsg('');
     atualizarRede();
@@ -513,17 +513,18 @@ async function abrirVistoria(id) {
       <label class="campo">Nº do GMG na estação
         <select id="gmgNum" ${ro ? 'disabled' : ''}>${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n == v.gmgNum ? 'selected' : ''}>${n}</option>`).join('')}</select>
       </label>
+      ${CFG.SECOES.filter((s) => s.topo).map((s) => s.campos.map(campo).join('')).join('')}
       <div id="gpsbox" class="gps"></div>
     </section>
     <section class="card" id="conf"></section>
-    ${CFG.SECOES.map((s, i) => `
+    ${CFG.SECOES.filter((s) => !s.topo).map((s, i) => `
       <details class="card sec" open>
         <summary><span>${esc(s.titulo)}</span><span class="muted small" data-cnt="${s.id}"></span></summary>
         <div class="grid">${s.campos.map(campo).join('')}</div>
       </details>`).join('')}
     <section class="card">
       <h2 class="mt0">Fotos</h2>
-      <p class="muted small">Obrigatórias (*): GMG, placa de identificação, USCA e tanque. Tire também as outras quando forem relevantes. Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
+      <p class="muted small">Obrigatórias (*): GMG, placa de identificação, USCA e tanque. Se não houver mais GMG, fotografe o local onde ficava ou a carcaça que sobrou. Use "Outras" para o que for relevante. Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
       <div id="fotos"></div>
     </section>
     <div class="acoes">
@@ -557,11 +558,19 @@ function renderConf() {
     return;
   }
   const temBase = !!baseGmg(v);
+  if (gmgAusente(v)) {
+    el.innerHTML = `<h2 class="mt0">Conferência com a planilha</h2>
+      <p class="aviso">GMG não está mais no local: a conferência não é necessária. Registre nas fotos o local onde ficava ou a carcaça, e descreva em Observações.</p>`;
+    return;
+  }
+  const semBase = !S.estacoes.some((e) => e.gmgs && e.gmgs.length)
+    ? 'A lista de estações deste aparelho está sem os dados da planilha GMG_BASE. Com internet, volte à tela inicial e toque em "Atualizar lista". Se continuar, avise o coordenador (servidor desatualizado).'
+    : 'Este GMG não está na planilha GMG_BASE. Levante os itens em campo.';
   const feitos = CFG.CONFERIR.filter((it) => v.conf[it.k]).length;
   const proximo = ro ? null : CFG.CONFERIR.find((it) => !v.conf[it.k]);
   el.innerHTML = `
     <div class="row between"><h2 class="mt0">Conferência com a planilha</h2><span class="muted small">${feitos}/${CFG.CONFERIR.length}</span></div>
-    <p class="muted small mt0">${temBase ? 'Para cada item, confirme o valor da planilha ou corrija conforme a placa/equipamento.' : '<span class="aviso">Este GMG não está na planilha. Levante os itens em campo.</span>'}</p>
+    <p class="muted small mt0">${temBase ? 'Para cada item, confirme o valor da planilha ou corrija conforme a placa/equipamento.' : `<span class="aviso">${semBase}</span>`}</p>
     ${CFG.CONFERIR.map((it) => {
       const bv = itemBase(it, v);
       const st = situacao(it, v);
@@ -652,7 +661,7 @@ async function renderFotos() {
     const fs = fotos.filter((f) => f.categoria === cat.k);
     const ob = fotoObrigatoria(cat, S.v);
     return `<div class="fotocat ${ob ? 'obrig' : ''} ${ob && !fs.length ? 'falta' : ''}">
-      <div class="row between"><span>${esc(cat.l)}${ob ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${fs.length || ''}</span></div>
+      <div class="row between"><span>${esc(rotuloFoto(cat, S.v))}${ob ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${fs.length || ''}</span></div>
       ${fs.length ? `<div class="thumbs">${fs.map((f) => `
         <figure class="th">
           <img src="${f.thumb}" alt="" data-act="verfoto" data-id="${f.id}">
@@ -672,15 +681,21 @@ const salvarVistoria = debounce(async () => {
   await DB.put('vistorias', S.v);
 }, 400);
 
+// GMG ausente = técnico informou que o GMG foi removido ou só restou a carcaça
+const SIT_OPS = CFG.SECOES.flatMap((s) => s.campos).find((c) => c.k === 'gmg_situacao')?.op || [];
+function gmgAusente(v) { const x = v.dados.gmg_situacao; return !!x && x !== SIT_OPS[0]; }
 function fotoObrigatoria(cat, v) {
-  return !!cat.req && !(cat.dispensa && (v.dados[cat.dispensa.k] ?? '') === cat.dispensa.v);
+  return !!cat.req && !(cat.soPresente && gmgAusente(v));
 }
+function rotuloFoto(cat, v) { return gmgAusente(v) && cat.lSem ? cat.lSem : cat.l; }
+function rotuloCat(k, v) { const c = CFG.FOTOS.find((x) => x.k === k); return c ? rotuloFoto(c, v) : (CAT_LABEL[k] || k); }
 
 function validar(v, fotos) {
   const faltas = [];
   if (!CFG.PADRAO_ESTACAO.test(v.estacao || '')) faltas.push('Estação (formato UF-LOC-EST)');
   for (const it of CFG.CONFERIR) {
     const st = v.conf?.[it.k];
+    if (gmgAusente(v)) break;                       // sem GMG no local: conferência opcional
     if (!st) faltas.push(`Conferir: ${it.l}`);
     else if ((st === 'corr' || st === 'lev') && String(v.dados[it.k] ?? '').trim() === '') faltas.push(`Informar valor: ${it.l}`);
   }
@@ -691,7 +706,7 @@ function validar(v, fotos) {
   }
   const avisos = [];
   if (!v.gps) avisos.push('Posição GPS da vistoria não registrada');
-  for (const cat of CFG.FOTOS) if (fotoObrigatoria(cat, v) && !fotos.some((f) => f.categoria === cat.k)) faltas.push('Foto: ' + cat.l);
+  for (const cat of CFG.FOTOS) if (fotoObrigatoria(cat, v) && !fotos.some((f) => f.categoria === cat.k)) faltas.push('Foto: ' + rotuloFoto(cat, v));
   return { faltas, avisos };
 }
 
@@ -791,7 +806,7 @@ document.addEventListener('input', (ev) => {
     try { t.setSelectionRange(pos, pos); } catch { /* alguns tipos não suportam */ }
     S.v.estacao = t.value; atualizarEstInfo(); renderConf();
   } else if (t.id === 'gmgNum') { S.v.gmgNum = Number(t.value); atualizarEstInfo(); renderConf(); }
-  else if (t.dataset.k) { S.v.dados[t.dataset.k] = t.value.trim() === '' ? '' : t.value; atualizarContadores(); }
+  else if (t.dataset.k) { S.v.dados[t.dataset.k] = t.value.trim() === '' ? '' : t.value; atualizarContadores(); if (t.dataset.k === 'gmg_situacao') { renderConf(); renderFotos(); } }
   else if (t.dataset.ck) { S.v.dados[t.dataset.ck] = t.value; }
   else return;
   salvarVistoria();
@@ -809,7 +824,7 @@ async function aoEscolherFotos(ev) {
     try {
       const pos = GPS.fresh();
       const data = agoraISO();
-      const r = await processarFoto(file, { estacao: S.v.estacao, gmgNum: S.v.gmgNum, categoria: CAT_LABEL[cat], pos, data, tecnico: S.user.nome });
+      const r = await processarFoto(file, { estacao: S.v.estacao, gmgNum: S.v.gmgNum, categoria: rotuloCat(cat, S.v), pos, data, tecnico: S.user.nome });
       await DB.put('fotos', {
         id: uid(), vistoriaId: S.v.id, categoria: cat, capturadaEm: data,
         pos: pos ? { lat: pos.lat, lon: pos.lon, acc: pos.acc, alt: pos.alt } : null,
