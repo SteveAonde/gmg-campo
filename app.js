@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.3.0';
+const VERSAO = '1.3.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -136,7 +136,11 @@ async function api(action, payload = {}, timeoutMs = 60000) {
     if (!r.ok) throw new Error('Servidor respondeu HTTP ' + r.status);
     let j;
     try { j = await r.json(); } catch { throw new Error('Resposta inválida do servidor (verifique a implantação do Apps Script).'); }
-    if (!j.ok) { const e = new Error(j.erro || 'Erro no servidor'); e.auth = j.auth === false; throw e; }
+    if (!j.ok) {
+      const e = new Error(j.erro || 'Erro no servidor'); e.auth = j.auth === false;
+      if (e.auth && action !== 'login' && S.user) setTimeout(sessaoInvalida, 0);
+      throw e;
+    }
     return j;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('Tempo esgotado – conexão lenta ou instável.');
@@ -329,14 +333,24 @@ function setSyncMsg(m) { S.syncMsg = m; const el = $('#syncmsg'); if (el) el.tex
 // ------------------------------------------------------------------ Telas
 const app = () => $('#app');
 
-function renderLogin(erro) {
+// Senha recusada pelo servidor (trocada em outro aparelho ou reiniciada pelo coordenador).
+// Pede novo login; vistorias e fotos guardadas no aparelho são mantidas.
+async function sessaoInvalida() {
+  if (!S.user || S.view === 'login') return;
+  const mat = S.user.matricula;
+  S.user = null;
+  try { await DB.del('meta', 'usuario'); } catch { /* */ }
+  renderLogin('Sua senha foi alterada ou não é mais válida. Entre novamente com a senha atual. As vistorias guardadas neste aparelho foram mantidas.', mat);
+}
+
+function renderLogin(erro, matricula = '') {
   S.view = 'login';
   app().innerHTML = `
     <section class="card">
       <h1>Entrar</h1>
       <p class="muted">Use a matrícula e o PIN cadastrados pelo coordenador. O primeiro acesso precisa de internet; depois o app funciona offline.</p>
       <form id="flogin" autocomplete="on">
-        <label>Matrícula<input name="matricula" required autocapitalize="characters" autocomplete="username"></label>
+        <label>Matrícula<input name="matricula" value="${esc(matricula)}" required autocapitalize="characters" autocomplete="username"></label>
         <label>PIN<input name="pin" type="password" inputmode="numeric" required autocomplete="current-password"></label>
         ${erro ? `<p class="erro">${esc(erro)}</p>` : ''}
         <button class="btn primary big" type="submit">Entrar</button>
@@ -392,6 +406,7 @@ function renderSenha(erro) {
 }
 
 async function renderHome() {
+  if (!S.user) return renderLogin();
   S.view = 'home'; S.v = null; GPS.stop();
   const [vs, fs] = await Promise.all([DB.all('vistorias'), DB.all('fotos')]);
   const fotosPor = {};
@@ -403,6 +418,7 @@ async function renderHome() {
   const fotosPend = pend.reduce((s, v) => s + (fotosPor[v.id]?.pend || 0), 0);
   let armaz = '';
   try { const e = await navigator.storage?.estimate?.(); if (e) armaz = `${(e.usage / 1048576).toFixed(0)} MB usados no aparelho`; } catch { /* opcional */ }
+  if (!S.user || S.view !== 'home') return;   // sessão encerrada ou outra tela aberta enquanto carregava
 
   const item = (v) => {
     const fp = fotosPor[v.id] || { tot: 0, pend: 0 };
