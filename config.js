@@ -3,7 +3,7 @@
 // =====================================================================
 window.APP_CONFIG = {
   // URL do Web App do Google Apps Script (termina em /exec)
-  API_URL: 'https://script.google.com/macros/s/AKfycbyPqe2-0icdunfHQOiOz-e8iao1fwBf-1btInJngh16O9ggbku5v7SdGNS7pD2bk4FU/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbxQmfSxm1zNq9wtEieaLD056stDDYuD5JRuXRV2XrfobJh3o_kQIGpLfkNgQ13jGABn/exec',
 
   // Formato do ID da estação: UF-LOC-EST (ex.: MG-PCS-MOR)
   PADRAO_ESTACAO: /^[A-Z]{2}-[A-Z0-9]{2,5}-[A-Z0-9]{2,5}$/,
