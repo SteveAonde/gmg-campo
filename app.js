@@ -1,0 +1,682 @@
+'use strict';
+/* GMG Campo – coleta offline de Grupos Motor Gerador
+ * Dados ficam no aparelho (IndexedDB) e são enviados ao Google Sheets/Drive
+ * (via Apps Script) quando houver internet. */
+
+const CFG = window.APP_CONFIG;
+const VERSAO = '1.0.0';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
+const agoraISO = () => new Date().toISOString();
+const fmtData = (iso) => iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+const CAT_LABEL = Object.fromEntries(CFG.FOTOS.map((f) => [f.k, f.l]));
+
+// ------------------------------------------------------------------ IndexedDB
+const DB = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('gmg-campo', 1);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      d.createObjectStore('vistorias', { keyPath: 'id' });
+      d.createObjectStore('fotos', { keyPath: 'id' }).createIndex('vistoriaId', 'vistoriaId');
+      d.createObjectStore('meta');
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const run = (store, mode, fn) => open().then((d) => new Promise((res, rej) => {
+    const t = d.transaction(store, mode);
+    const r = fn(t.objectStore(store));
+    t.oncomplete = () => res(r ? r.result : undefined);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error || new Error('Transação cancelada'));
+  }));
+  return {
+    get: (st, k) => run(st, 'readonly', (s) => s.get(k)),
+    put: (st, v, k) => run(st, 'readwrite', (s) => (k === undefined ? s.put(v) : s.put(v, k))),
+    del: (st, k) => run(st, 'readwrite', (s) => s.delete(k)),
+    all: (st) => run(st, 'readonly', (s) => s.getAll()),
+    byIndex: (st, idx, v) => run(st, 'readonly', (s) => s.index(idx).getAll(v)),
+  };
+})();
+
+// ------------------------------------------------------------------ Estado
+const S = {
+  user: null,          // {matricula, pin, nome}
+  estacoes: [],        // [{id, uf, loc, nome, end, lat, lon}]
+  estMap: new Map(),
+  estAtualizadoEm: null,
+  ultimaSync: null,
+  view: 'home',
+  v: null,             // vistoria aberta
+  syncing: false,
+  syncMsg: '',
+};
+
+// ------------------------------------------------------------------ UI utils
+function toast(msg, ms = 3500) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+function atualizarRede() {
+  const n = $('#net');
+  if (S.syncing) { n.textContent = '⟳ Enviando'; n.className = 'net sync'; return; }
+  n.textContent = navigator.onLine ? '● Online' : '● Offline';
+  n.className = 'net ' + (navigator.onLine ? 'on' : 'off');
+}
+// Raiz para sobreposições (permite embutir o app numa página de demonstração)
+const raizUI = () => document.querySelector('[data-gmg-root]') || document.body;
+function dialogo(msg, { ok = 'OK', cancelar = null, perigo = false } = {}) {
+  return new Promise((res) => {
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true"><p class="modal-msg">${esc(msg)}</p>
+      <div class="row gap modal-acoes">${cancelar ? `<button class="btn ghost" data-r="0">${esc(cancelar)}</button>` : ''}
+      <button class="btn ${perigo ? 'danger' : 'primary'}" data-r="1">${esc(ok)}</button></div></div>`;
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-r]');
+      if (!b && e.target !== m) return;
+      e.stopPropagation(); m.remove(); res(b ? b.dataset.r === '1' : false);
+    });
+    raizUI().appendChild(m);
+    m.querySelector('[data-r="1"]').focus();
+  });
+}
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function distKm(a, b) {
+  const R = 6371, r = (x) => x * Math.PI / 180;
+  const dLat = r(b.lat - a.lat), dLon = r(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// ------------------------------------------------------------------ API (Apps Script)
+async function api(action, payload = {}, timeoutMs = 60000) {
+  if (!CFG.API_URL || CFG.API_URL.startsWith('COLE_')) throw new Error('URL da API não configurada (config.js).');
+  const u = S.user || {};
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(CFG.API_URL, {
+      method: 'POST',
+      // text/plain evita "preflight" CORS, que o Apps Script não suporta
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ matricula: u.matricula, pin: u.pin, versao: VERSAO, ...payload, action }),
+      signal: ctrl.signal,
+      redirect: 'follow',
+    });
+    if (!r.ok) throw new Error('Servidor respondeu HTTP ' + r.status);
+    let j;
+    try { j = await r.json(); } catch { throw new Error('Resposta inválida do servidor (verifique a implantação do Apps Script).'); }
+    if (!j.ok) { const e = new Error(j.erro || 'Erro no servidor'); e.auth = j.auth === false; throw e; }
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Tempo esgotado – conexão lenta ou instável.');
+    if (e instanceof TypeError) throw new Error('Sem conexão com o servidor.');
+    throw e;
+  } finally { clearTimeout(to); }
+}
+
+async function baixarEstacoes(silencioso) {
+  try {
+    const j = await api('estacoes');
+    S.estacoes = j.estacoes || [];
+    S.estAtualizadoEm = agoraISO();
+    await DB.put('meta', { lista: S.estacoes, em: S.estAtualizadoEm }, 'estacoes');
+    indexarEstacoes();
+    if (!silencioso) toast(`${S.estacoes.length} estações atualizadas.`);
+  } catch (e) {
+    if (!silencioso) toast('Não foi possível atualizar estações: ' + e.message, 5000);
+  }
+}
+function indexarEstacoes() { S.estMap = new Map(S.estacoes.map((e) => [String(e.id).toUpperCase(), e])); }
+
+// ------------------------------------------------------------------ GPS
+const GPS = {
+  last: null, erro: null, watchId: null, listeners: new Set(),
+  start() {
+    if (!('geolocation' in navigator) || this.watchId != null) return;
+    this.watchId = navigator.geolocation.watchPosition(
+      (p) => {
+        this.last = { lat: +p.coords.latitude.toFixed(7), lon: +p.coords.longitude.toFixed(7), acc: Math.round(p.coords.accuracy), alt: p.coords.altitude != null ? Math.round(p.coords.altitude) : null, ts: Date.now() };
+        this.erro = null;
+        this.listeners.forEach((f) => f());
+      },
+      (err) => {
+        this.erro = err.code === 1 ? 'Permissão de localização negada. Libere nas configurações do navegador.' : 'GPS sem sinal (' + err.message + ')';
+        this.listeners.forEach((f) => f());
+      },
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 60000 }
+    );
+  },
+  stop() { if (this.watchId != null) navigator.geolocation.clearWatch(this.watchId); this.watchId = null; },
+  fresh(maxMs = 120000) { return this.last && Date.now() - this.last.ts < maxMs ? this.last : null; },
+};
+
+// ------------------------------------------------------------------ Fotos
+function carregarImagem(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => res({ img, url });
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Não foi possível ler a imagem.')); };
+    img.src = url;
+  });
+}
+
+async function processarFoto(file, ctx) {
+  const { img, url } = await carregarImagem(file);
+  let w = img.naturalWidth, h = img.naturalHeight;
+  const esc_ = Math.min(1, CFG.FOTO_MAX_PX / Math.max(w, h));
+  w = Math.round(w * esc_); h = Math.round(h * esc_);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0, w, h);
+  URL.revokeObjectURL(url);
+
+  // Carimbo com estação, categoria, coordenadas, data e técnico
+  const p = ctx.pos;
+  const linhas = [
+    `${ctx.estacao}  ·  GMG ${ctx.gmgNum}  ·  ${ctx.categoria}`,
+    p ? `Lat ${p.lat.toFixed(6)}  Lon ${p.lon.toFixed(6)}  (±${p.acc} m)` : 'GPS indisponível no momento da foto',
+    `${new Date(ctx.data).toLocaleString('pt-BR')}  ·  ${ctx.tecnico}`,
+  ];
+  const fs = Math.max(14, Math.round(Math.min(w, h) / 34));
+  const lh = Math.round(fs * 1.3), pad = Math.round(fs * 0.6);
+  const bh = linhas.length * lh + pad * 2;
+  g.fillStyle = 'rgba(0,0,0,0.62)';
+  g.fillRect(0, h - bh, w, bh);
+  g.fillStyle = '#fff';
+  g.font = `600 ${fs}px system-ui, -apple-system, Roboto, sans-serif`;
+  g.textBaseline = 'top';
+  linhas.forEach((t, i) => g.fillText(t, pad, h - bh + pad + i * lh, w - pad * 2));
+
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', CFG.FOTO_QUALIDADE));
+  if (!blob) throw new Error('Falha ao gerar a imagem.');
+  const tc = document.createElement('canvas');
+  const ts = 260 / Math.max(w, h);
+  tc.width = Math.round(w * ts); tc.height = Math.round(h * ts);
+  tc.getContext('2d').drawImage(c, 0, 0, tc.width, tc.height);
+  return { blob, thumb: tc.toDataURL('image/jpeg', 0.7), w, h };
+}
+
+function blobParaBase64(blob) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result).split(',')[1]);
+    fr.onerror = () => rej(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
+
+// ------------------------------------------------------------------ Sincronização
+function montarPayloadVistoria(v) {
+  const campos = [];
+  for (const sec of CFG.SECOES) {
+    for (const c of sec.campos) {
+      let val = v.dados[c.k] ?? '';
+      if (c.t === 'number' && val !== '') { const n = Number(String(val).replace(',', '.')); val = isNaN(n) ? val : n; }
+      campos.push({ k: c.k, l: `${sec.titulo} – ${c.l}`, v: val });
+    }
+  }
+  return {
+    id: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
+    criadoEm: v.criadoEm, finalizadoEm: v.finalizadoEm,
+    gps: v.gps, campos, versao: VERSAO,
+  };
+}
+
+async function sincronizar(manual) {
+  if (S.syncing) return;
+  if (!S.user) return;
+  if (!navigator.onLine) { if (manual) toast('Sem internet. Os dados continuam salvos no aparelho.'); return; }
+  S.syncing = true; atualizarRede();
+  let okV = 0, okF = 0, falhas = 0, ultimoErro = '';
+  try {
+    const vs = (await DB.all('vistorias')).filter((v) => v.status === 'pendente').sort((a, b) => a.finalizadoEm.localeCompare(b.finalizadoEm));
+    for (const v of vs) {
+      try {
+        if (!v.enviadoDados) {
+          setSyncMsg(`Enviando dados ${v.estacao}…`);
+          const r = await api('vistoria', { vistoria: montarPayloadVistoria(v) });
+          v.enviadoDados = true; v.pastaUrl = r.pasta || v.pastaUrl;
+          await DB.put('vistorias', v);
+        }
+        const fotos = (await DB.byIndex('fotos', 'vistoriaId', v.id)).filter((f) => !f.enviada);
+        let i = 0;
+        for (const f of fotos) {
+          i++;
+          setSyncMsg(`${v.estacao}: foto ${i}/${fotos.length}…`);
+          const b64 = await blobParaBase64(f.blob);
+          const r = await api('foto', {
+            foto: {
+              id: f.id, vistoriaId: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
+              categoria: CAT_LABEL[f.categoria] || f.categoria, capturadaEm: f.capturadaEm,
+              pos: f.pos, base64: b64,
+            },
+          }, 180000);
+          f.enviada = true; f.url = r.url; f.blob = null; f.enviadaEm = agoraISO();
+          await DB.put('fotos', f);
+          okF++;
+        }
+        v.status = 'enviada'; v.enviadaEm = agoraISO(); v.erroEnvio = null;
+        await DB.put('vistorias', v);
+        okV++;
+      } catch (e) {
+        falhas++; ultimoErro = e.message;
+        v.erroEnvio = e.message;
+        await DB.put('vistorias', v);
+        if (e.auth || !navigator.onLine || /conex|Tempo esgotado/.test(e.message)) break;
+      }
+    }
+    S.ultimaSync = agoraISO();
+    await DB.put('meta', S.ultimaSync, 'ultimaSync');
+    if (navigator.onLine && (!S.estAtualizadoEm || Date.now() - new Date(S.estAtualizadoEm) > 12 * 3600e3)) await baixarEstacoes(true);
+  } finally {
+    S.syncing = false; setSyncMsg('');
+    atualizarRede();
+  }
+  if (manual || okV || okF || falhas) {
+    if (falhas) toast(`Envio incompleto: ${ultimoErro}`, 6000);
+    else if (okV || okF) toast(`Enviado: ${okV} vistoria(s), ${okF} foto(s).`);
+    else if (manual) toast('Nada pendente para enviar.');
+  }
+  if (S.view === 'home') renderHome();
+}
+function setSyncMsg(m) { S.syncMsg = m; const el = $('#syncmsg'); if (el) el.textContent = m; }
+
+// ------------------------------------------------------------------ Telas
+const app = () => $('#app');
+
+function renderLogin(erro) {
+  S.view = 'login';
+  app().innerHTML = `
+    <section class="card">
+      <h1>Entrar</h1>
+      <p class="muted">Use a matrícula e o PIN cadastrados pelo coordenador. O primeiro acesso precisa de internet; depois o app funciona offline.</p>
+      <form id="flogin" autocomplete="on">
+        <label>Matrícula<input name="matricula" required autocapitalize="characters" autocomplete="username"></label>
+        <label>PIN<input name="pin" type="password" inputmode="numeric" required autocomplete="current-password"></label>
+        ${erro ? `<p class="erro">${esc(erro)}</p>` : ''}
+        <button class="btn primary big" type="submit">Entrar</button>
+      </form>
+    </section>`;
+  $('#flogin').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const matricula = String(fd.get('matricula')).trim().toUpperCase(), pin = String(fd.get('pin')).trim();
+    const btn = ev.target.querySelector('button');
+    btn.disabled = true; btn.textContent = 'Verificando…';
+    try {
+      const j = await api('login', { matricula, pin });
+      S.user = { matricula, pin, nome: j.nome };
+      await DB.put('meta', S.user, 'usuario');
+      await baixarEstacoes(true);
+      renderHome();
+    } catch (e) { renderLogin(e.message); }
+  };
+}
+
+async function renderHome() {
+  S.view = 'home'; S.v = null; GPS.stop();
+  const [vs, fs] = await Promise.all([DB.all('vistorias'), DB.all('fotos')]);
+  const fotosPor = {};
+  for (const f of fs) (fotosPor[f.vistoriaId] ||= { tot: 0, pend: 0 }), fotosPor[f.vistoriaId].tot++, f.enviada || fotosPor[f.vistoriaId].pend++;
+  vs.sort((a, b) => (b.atualizadoEm || '').localeCompare(a.atualizadoEm || ''));
+  const rasc = vs.filter((v) => v.status === 'rascunho');
+  const pend = vs.filter((v) => v.status === 'pendente');
+  const env = vs.filter((v) => v.status === 'enviada').slice(0, 30);
+  const fotosPend = pend.reduce((s, v) => s + (fotosPor[v.id]?.pend || 0), 0);
+  let armaz = '';
+  try { const e = await navigator.storage?.estimate?.(); if (e) armaz = `${(e.usage / 1048576).toFixed(0)} MB usados no aparelho`; } catch { /* opcional */ }
+
+  const item = (v) => {
+    const fp = fotosPor[v.id] || { tot: 0, pend: 0 };
+    const est = S.estMap.get(v.estacao);
+    return `<button class="item" data-act="abrir" data-id="${v.id}">
+      <div class="item-main"><strong>${esc(v.estacao || 'Sem estação')}</strong> <span class="muted">· GMG ${esc(v.gmgNum)}</span>
+        <div class="muted small">${esc(est?.nome || '')}</div>
+        <div class="muted small">${fmtData(v.atualizadoEm)} · ${fp.tot} foto(s)${fp.pend && v.status !== 'rascunho' ? `, ${fp.pend} a enviar` : ''}</div>
+        ${v.erroEnvio && v.status === 'pendente' ? `<div class="erro small">⚠ ${esc(v.erroEnvio)}</div>` : ''}
+      </div>
+      <span class="badge ${v.status}">${{ rascunho: 'Rascunho', pendente: 'A enviar', enviada: 'Enviada' }[v.status]}</span>
+    </button>`;
+  };
+
+  app().innerHTML = `
+    <section class="card sync ${pend.length ? 'has-pend' : ''}">
+      <div class="row between">
+        <div>
+          <div class="big-num">${pend.length} <small>vistoria(s) a enviar</small></div>
+          <div class="muted small">${fotosPend} foto(s) pendente(s) · última sincronização: ${fmtData(S.ultimaSync)}</div>
+          <div id="syncmsg" class="small">${esc(S.syncMsg)}</div>
+        </div>
+        <button class="btn" data-act="sync" ${S.syncing ? 'disabled' : ''}>⟳ Enviar</button>
+      </div>
+    </section>
+    <button class="btn primary big block" data-act="nova">＋ Nova vistoria</button>
+    ${rasc.length ? `<h2>Rascunhos</h2><div class="list">${rasc.map(item).join('')}</div>` : ''}
+    ${pend.length ? `<h2>Aguardando envio</h2><div class="list">${pend.map(item).join('')}</div>` : ''}
+    ${env.length ? `<h2>Enviadas</h2><div class="list">${env.map(item).join('')}</div>` : ''}
+    ${!vs.length ? '<p class="muted center pad">Nenhuma vistoria ainda.</p>' : ''}
+    <section class="card small muted">
+      <div class="row between"><span>${S.estacoes.length} estações no aparelho<br>atualizado ${fmtData(S.estAtualizadoEm)}</span>
+      <button class="btn small" data-act="estacoes">Atualizar lista</button></div>
+      <hr>
+      <div class="row between"><span>${esc(S.user.nome)} (${esc(S.user.matricula)})<br>${armaz} · v${VERSAO}</span>
+      <button class="btn small ghost" data-act="sair">Sair</button></div>
+    </section>`;
+}
+
+async function novaVistoria() {
+  const v = {
+    id: uid(), status: 'rascunho', criadoEm: agoraISO(), atualizadoEm: agoraISO(),
+    estacao: '', gmgNum: 1, gps: null, dados: {}, enviadoDados: false,
+  };
+  await DB.put('vistorias', v);
+  abrirVistoria(v.id);
+}
+
+async function abrirVistoria(id) {
+  const v = await DB.get('vistorias', id);
+  if (!v) return renderHome();
+  S.view = 'form'; S.v = v;
+  const ro = v.status !== 'rascunho';
+  if (!ro) GPS.start();
+
+  const campo = (c) => {
+    const val = v.dados[c.k] ?? '';
+    const lab = `${esc(c.l)}${c.req ? ' <b class="req">*</b>' : ''}`;
+    const dis = ro ? 'disabled' : '';
+    let inp;
+    if (c.t === 'select') inp = `<select data-k="${c.k}" ${dis}><option value="">Selecione…</option>${c.op.map((o) => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    else if (c.t === 'textarea') inp = `<textarea data-k="${c.k}" rows="3" ${dis}>${esc(val)}</textarea>`;
+    else if (c.t === 'number') inp = `<input data-k="${c.k}" type="text" inputmode="decimal" value="${esc(val)}" ${dis}>`;
+    else if (c.t === 'month') inp = `<input data-k="${c.k}" type="month" value="${esc(val)}" ${dis}>`;
+    else inp = `<input data-k="${c.k}" type="text" value="${esc(val)}" autocapitalize="characters" ${dis}>`;
+    return `<label class="campo">${lab}${inp}</label>`;
+  };
+
+  app().innerHTML = `
+    <div class="row between sticky-top">
+      <button class="btn ghost" data-act="voltar">← Voltar</button>
+      <span class="badge ${v.status}">${{ rascunho: 'Rascunho', pendente: 'A enviar', enviada: 'Enviada' }[v.status]}</span>
+    </div>
+    <section class="card">
+      <h2 class="mt0">Identificação</h2>
+      <label class="campo">Estação (UF-LOC-EST) <b class="req">*</b>
+        <input id="estacao" list="lista-est" value="${esc(v.estacao)}" placeholder="ex.: MG-PCS-MOR" autocapitalize="characters" autocomplete="off" spellcheck="false" ${ro ? 'disabled' : ''}>
+      </label>
+      <datalist id="lista-est">${ro ? '' : S.estacoes.map((e) => `<option value="${esc(e.id)}">${esc(e.nome || '')}</option>`).join('')}</datalist>
+      <div id="estinfo" class="small"></div>
+      <label class="campo">Nº do GMG na estação
+        <select id="gmgNum" ${ro ? 'disabled' : ''}>${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n == v.gmgNum ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      </label>
+      <div id="gpsbox" class="gps"></div>
+    </section>
+    ${CFG.SECOES.map((s, i) => `
+      <details class="card sec" ${i === 0 ? 'open' : ''}>
+        <summary><span>${esc(s.titulo)}</span><span class="muted small" data-cnt="${s.id}"></span></summary>
+        <div class="grid">${s.campos.map(campo).join('')}</div>
+      </details>`).join('')}
+    <section class="card">
+      <h2 class="mt0">Fotos</h2>
+      <p class="muted small">Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
+      <div id="fotos"></div>
+    </section>
+    <div class="acoes">
+      ${ro ? `
+        ${v.pastaUrl ? `<a class="btn" href="${esc(v.pastaUrl)}" target="_blank" rel="noopener">Pasta no Drive</a>` : ''}
+        <button class="btn" data-act="reabrir">Reabrir para edição</button>`
+      : `
+        <button class="btn danger ghost" data-act="excluir">Excluir</button>
+        <button class="btn primary" data-act="finalizar">Finalizar ✓</button>`}
+    </div>`;
+
+  atualizarEstInfo();
+  atualizarGpsBox();
+  atualizarContadores();
+  renderFotos();
+}
+
+function atualizarEstInfo() {
+  const el = $('#estinfo'); if (!el || !S.v) return;
+  const id = S.v.estacao;
+  if (!id) { el.innerHTML = '<span class="muted">Digite ou escolha a estação.</span>'; return; }
+  const e = S.estMap.get(id);
+  if (!CFG.PADRAO_ESTACAO.test(id)) { el.innerHTML = '<span class="erro">Formato esperado: UF-LOC-EST (ex.: MG-PCS-MOR)</span>'; return; }
+  if (!e) { el.innerHTML = '<span class="aviso">⚠ Estação não está na lista cadastrada – será registrada mesmo assim.</span>'; return; }
+  let d = '';
+  const p = S.v.gps || GPS.last;
+  if (p && e.lat && e.lon) {
+    const km = distKm(p, { lat: +e.lat, lon: +e.lon });
+    d = km > CFG.DISTANCIA_ALERTA_KM
+      ? ` · <span class="aviso">⚠ você está a ${km.toFixed(1)} km da coordenada cadastrada</span>`
+      : ` · <span class="ok">✓ ${Math.round(km * 1000)} m da estação</span>`;
+  }
+  el.innerHTML = `<span class="ok">✓</span> ${esc(e.nome || '')}${e.loc ? ' – ' + esc(e.loc) : ''}${d}`;
+}
+
+function atualizarGpsBox() {
+  const el = $('#gpsbox'); if (!el || !S.v) return;
+  const v = S.v, ro = v.status !== 'rascunho';
+  const g = v.gps;
+  const atual = GPS.last;
+  let html = g
+    ? `📍 <strong>${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}</strong> <span class="muted">(±${g.acc} m)</span>`
+    : '<span class="aviso">📍 Posição da vistoria ainda não registrada</span>';
+  if (!ro) {
+    if (GPS.erro && !atual) html += `<div class="erro small">${esc(GPS.erro)}</div>`;
+    else if (!atual) html += '<div class="muted small">Buscando sinal GPS… (funciona sem internet; melhor ao ar livre)</div>';
+    else html += `<div class="muted small">Sinal atual: ±${atual.acc} m</div>`;
+    html += `<button class="btn small" data-act="gpsfix" ${atual ? '' : 'disabled'}>Usar posição atual</button>`;
+  }
+  el.innerHTML = html;
+}
+
+function atualizarContadores() {
+  if (!S.v) return;
+  for (const s of CFG.SECOES) {
+    const el = document.querySelector(`[data-cnt="${s.id}"]`);
+    if (!el) continue;
+    const n = s.campos.filter((c) => (S.v.dados[c.k] ?? '') !== '').length;
+    const faltam = s.campos.filter((c) => c.req && (S.v.dados[c.k] ?? '') === '').length;
+    el.innerHTML = `${n}/${s.campos.length}${faltam ? ` <b class="req">· ${faltam} obrig.</b>` : ' ✓'}`;
+  }
+}
+
+async function renderFotos() {
+  const el = $('#fotos'); if (!el || !S.v) return;
+  const ro = S.v.status !== 'rascunho';
+  const fotos = await DB.byIndex('fotos', 'vistoriaId', S.v.id);
+  fotos.sort((a, b) => a.capturadaEm.localeCompare(b.capturadaEm));
+  el.innerHTML = CFG.FOTOS.map((cat) => {
+    const fs = fotos.filter((f) => f.categoria === cat.k);
+    return `<div class="fotocat ${cat.req && !fs.length ? 'falta' : ''}">
+      <div class="row between"><span>${esc(cat.l)}${cat.req ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${fs.length || ''}</span></div>
+      ${fs.length ? `<div class="thumbs">${fs.map((f) => `
+        <figure class="th">
+          <img src="${f.thumb}" alt="" data-act="verfoto" data-id="${f.id}">
+          <figcaption>${f.enviada ? '☁ enviada' : (f.pos ? '📍' : '⚠ sem GPS')}</figcaption>
+          ${!ro && !f.enviada ? `<button class="x" data-act="delfoto" data-id="${f.id}" aria-label="Excluir foto">×</button>` : ''}
+        </figure>`).join('')}</div>` : ''}
+      ${ro ? '' : `<div class="row gap">
+        <button class="btn small" data-act="cam" data-cat="${cat.k}">📷 Câmera</button>
+        <button class="btn small ghost" data-act="gal" data-cat="${cat.k}">🖼 Galeria</button></div>`}
+    </div>`;
+  }).join('');
+}
+
+const salvarVistoria = debounce(async () => {
+  if (!S.v) return;
+  S.v.atualizadoEm = agoraISO();
+  await DB.put('vistorias', S.v);
+}, 400);
+
+function validar(v, fotos) {
+  const faltas = [];
+  if (!CFG.PADRAO_ESTACAO.test(v.estacao || '')) faltas.push('Estação (formato UF-LOC-EST)');
+  for (const s of CFG.SECOES) for (const c of s.campos) if (c.req && (v.dados[c.k] ?? '') === '') faltas.push(`${s.titulo}: ${c.l}`);
+  for (const s of CFG.SECOES) for (const c of s.campos) {
+    const val = v.dados[c.k];
+    if (c.t === 'number' && val !== undefined && val !== '' && isNaN(Number(String(val).replace(',', '.')))) faltas.push(`${s.titulo}: ${c.l} deve ser número`);
+  }
+  const avisos = [];
+  if (!v.gps) avisos.push('Posição GPS da vistoria não registrada');
+  for (const cat of CFG.FOTOS) if (cat.req && !fotos.some((f) => f.categoria === cat.k)) avisos.push('Foto: ' + cat.l);
+  return { faltas, avisos };
+}
+
+// ------------------------------------------------------------------ Eventos
+let fotoCat = null;
+
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  try {
+    switch (act) {
+      case 'nova': return novaVistoria();
+      case 'abrir': return abrirVistoria(b.dataset.id);
+      case 'sync': return sincronizar(true);
+      case 'estacoes': await baixarEstacoes(false); return renderHome();
+      case 'sair': {
+        const pend = (await DB.all('vistorias')).filter((v) => v.status !== 'enviada').length;
+        if (pend && !await dialogo(`Há ${pend} vistoria(s) não enviada(s) neste aparelho. Elas continuarão salvas. Sair mesmo assim?`, { ok: 'Sair', cancelar: 'Ficar' })) return;
+        S.user = null; await DB.del('meta', 'usuario'); return renderLogin();
+      }
+      case 'voltar': await DB.put('vistorias', { ...S.v, atualizadoEm: agoraISO() }); return renderHome();
+      case 'gpsfix':
+        if (GPS.last) { S.v.gps = { ...GPS.last, em: agoraISO() }; salvarVistoria(); atualizarGpsBox(); atualizarEstInfo(); toast('Posição registrada.'); }
+        return;
+      case 'cam': case 'gal': {
+        if (!CFG.PADRAO_ESTACAO.test(S.v.estacao || '')) { toast('Informe a estação antes de tirar fotos.'); $('#estacao').focus(); return; }
+        fotoCat = b.dataset.cat;
+        const inp = $(act === 'cam' ? '#camera' : '#galeria');
+        inp.value = ''; inp.click();
+        return;
+      }
+      case 'delfoto':
+        if (await dialogo('Excluir esta foto?', { ok: 'Excluir', cancelar: 'Cancelar', perigo: true })) { await DB.del('fotos', b.dataset.id); renderFotos(); }
+        return;
+      case 'verfoto': return verFoto(b.dataset.id);
+      case 'fecharfoto': return $('.overlay')?.remove();
+      case 'excluir':
+        if (!await dialogo('Excluir esta vistoria e todas as fotos dela deste aparelho?', { ok: 'Excluir', cancelar: 'Cancelar', perigo: true })) return;
+        for (const f of await DB.byIndex('fotos', 'vistoriaId', S.v.id)) await DB.del('fotos', f.id);
+        await DB.del('vistorias', S.v.id);
+        return renderHome();
+      case 'reabrir':
+        if (S.syncing) { toast('Aguarde o envio em andamento terminar.'); return; }
+        if (!await dialogo('Reabrir para edição? Ao finalizar de novo, os dados serão reenviados e a linha na planilha será atualizada.', { ok: 'Reabrir', cancelar: 'Cancelar' })) return;
+        S.v.status = 'rascunho'; S.v.enviadoDados = false; S.v.atualizadoEm = agoraISO();
+        await DB.put('vistorias', S.v);
+        return abrirVistoria(S.v.id);
+      case 'finalizar': {
+        const fotos = await DB.byIndex('fotos', 'vistoriaId', S.v.id);
+        if (!S.v.gps && GPS.last) S.v.gps = { ...GPS.last, em: agoraISO() };
+        const { faltas, avisos } = validar(S.v, fotos);
+        if (faltas.length) { await dialogo('Preencha antes de finalizar:\n\n• ' + faltas.join('\n• ')); return; }
+        if (avisos.length && !await dialogo('Atenção:\n\n• ' + avisos.join('\n• ') + '\n\nFinalizar mesmo assim?', { ok: 'Finalizar', cancelar: 'Voltar' })) return;
+        S.v.status = 'pendente'; S.v.finalizadoEm = agoraISO(); S.v.atualizadoEm = agoraISO(); S.v.enviadoDados = false; S.v.erroEnvio = null;
+        await DB.put('vistorias', S.v);
+        toast(navigator.onLine ? 'Vistoria finalizada. Enviando…' : 'Vistoria finalizada. Será enviada quando houver internet.');
+        await renderHome();
+        sincronizar(false);
+        return;
+      }
+    }
+  } catch (e) { console.error(e); toast('Erro: ' + e.message, 6000); }
+});
+
+document.addEventListener('input', (ev) => {
+  if (S.view !== 'form' || !S.v || S.v.status !== 'rascunho') return;
+  const t = ev.target;
+  if (t.id === 'estacao') {
+    const pos = t.selectionStart;
+    t.value = t.value.toUpperCase().replace(/\s+/g, '').replace(/_/g, '-');
+    try { t.setSelectionRange(pos, pos); } catch { /* alguns tipos não suportam */ }
+    S.v.estacao = t.value; atualizarEstInfo();
+  } else if (t.id === 'gmgNum') S.v.gmgNum = Number(t.value);
+  else if (t.dataset.k) { S.v.dados[t.dataset.k] = t.value.trim() === '' ? '' : t.value; atualizarContadores(); }
+  else return;
+  salvarVistoria();
+});
+document.addEventListener('change', (ev) => {
+  if (ev.target.id === 'gmgNum' && S.v) { S.v.gmgNum = Number(ev.target.value); salvarVistoria(); }
+});
+
+async function aoEscolherFotos(ev) {
+  const files = [...ev.target.files];
+  if (!files.length || !S.v || !fotoCat) return;
+  const cat = fotoCat;
+  toast(files.length > 1 ? `Processando ${files.length} fotos…` : 'Processando foto…', 2000);
+  for (const file of files) {
+    try {
+      const pos = GPS.fresh();
+      const data = agoraISO();
+      const r = await processarFoto(file, { estacao: S.v.estacao, gmgNum: S.v.gmgNum, categoria: CAT_LABEL[cat], pos, data, tecnico: S.user.nome });
+      await DB.put('fotos', {
+        id: uid(), vistoriaId: S.v.id, categoria: cat, capturadaEm: data,
+        pos: pos ? { lat: pos.lat, lon: pos.lon, acc: pos.acc, alt: pos.alt } : null,
+        blob: r.blob, thumb: r.thumb, w: r.w, h: r.h, tamanho: r.blob.size, enviada: false,
+      });
+      if (!S.v.gps && pos) { S.v.gps = { ...pos, em: data }; salvarVistoria(); atualizarGpsBox(); }
+    } catch (e) { toast('Erro na foto: ' + e.message, 5000); }
+  }
+  renderFotos();
+}
+$('#camera').addEventListener('change', aoEscolherFotos);
+$('#galeria').addEventListener('change', aoEscolherFotos);
+
+async function verFoto(id) {
+  const f = await DB.get('fotos', id);
+  if (!f) return;
+  const src = f.blob ? URL.createObjectURL(f.blob) : f.thumb;
+  const ov = document.createElement('div');
+  ov.className = 'overlay';
+  ov.dataset.act = 'fecharfoto';
+  ov.innerHTML = `<img src="${src}" alt="">
+    <div class="ov-info">${esc(CAT_LABEL[f.categoria])} · ${fmtData(f.capturadaEm)}${f.pos ? ` · ${f.pos.lat.toFixed(6)}, ${f.pos.lon.toFixed(6)} (±${f.pos.acc} m)` : ' · sem GPS'}
+    ${f.url ? ` · <a href="${esc(f.url)}" target="_blank" rel="noopener">abrir no Drive</a>` : ''}</div>`;
+  raizUI().appendChild(ov);
+}
+
+GPS.listeners.add(() => {
+  if (S.view !== 'form' || !S.v || S.v.status !== 'rascunho') return;
+  // Guarda a melhor posição obtida enquanto a vistoria está aberta
+  const p = GPS.last;
+  if (p && (!S.v.gps || p.acc < S.v.gps.acc)) { S.v.gps = { ...p, em: agoraISO() }; salvarVistoria(); }
+  atualizarGpsBox(); atualizarEstInfo();
+});
+
+window.addEventListener('online', () => { atualizarRede(); sincronizar(false); });
+window.addEventListener('offline', atualizarRede);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(false); });
+setInterval(() => sincronizar(false), 5 * 60 * 1000);
+
+// ------------------------------------------------------------------ Início
+(async function init() {
+  atualizarRede();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+  try { await navigator.storage?.persist?.(); } catch { /* opcional */ }
+  if (window.GMG_ANTES_INICIO) { try { await window.GMG_ANTES_INICIO(); } catch (e) { console.error(e); } }
+  try {
+    S.user = (await DB.get('meta', 'usuario')) || null;
+    const est = await DB.get('meta', 'estacoes');
+    if (est) { S.estacoes = est.lista; S.estAtualizadoEm = est.em; indexarEstacoes(); }
+    S.ultimaSync = (await DB.get('meta', 'ultimaSync')) || null;
+  } catch (e) {
+    app().innerHTML = `<p class="erro pad">Não foi possível abrir o armazenamento local: ${esc(e.message)}. Verifique se não está em modo anônimo.</p>`;
+    return;
+  }
+  if (!S.user) return renderLogin();
+  await renderHome();
+  sincronizar(false);
+})();
