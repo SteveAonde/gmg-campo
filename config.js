@@ -21,15 +21,16 @@ window.APP_CONFIG = {
   //  l = rótulo (vira o nome da coluna na planilha: "Seção – Rótulo")
   //  t = text | number | select | textarea | month
   //  req = obrigatório
+  //  base = dado já existente na aba GMG_BASE, mostrado para o técnico conferir
   // ---------------------------------------------------------------
   SECOES: [
     {
       id: 'geral', titulo: 'GMG', campos: [
-        { k: 'gmg_tipo', l: 'Tipo', t: 'select', req: true, op: ['Aberto', 'Carenado / silenciado', 'Contêiner', 'Rebocável', 'Outro'] },
-        { k: 'gmg_fabricante', l: 'Fabricante', t: 'text', req: true },
-        { k: 'gmg_modelo', l: 'Modelo', t: 'text', req: true },
-        { k: 'gmg_serie', l: 'Nº de série', t: 'text', req: true },
-        { k: 'gmg_potencia_kva', l: 'Potência (kVA)', t: 'number', req: true },
+        { k: 'gmg_potencia_kva', l: 'Potência (kVA)', t: 'number', req: true, base: 'potencia' },
+        { k: 'gmg_fabricante', l: 'Fabricante do GMG', t: 'text', req: true },
+        { k: 'gmg_modelo', l: 'Modelo do GMG', t: 'text' },
+        { k: 'gmg_serie', l: 'Nº de série do GMG', t: 'text', req: true },
+        { k: 'gmg_tipo', l: 'Tipo de instalação', t: 'select', req: true, op: ['Aberto', 'Carenado / silenciado', 'Contêiner', 'Sala de GMG', 'Rebocável', 'Outro'] },
         { k: 'gmg_ano', l: 'Ano de fabricação', t: 'number' },
         { k: 'gmg_patrimonio', l: 'Nº patrimônio / TAG', t: 'text' },
         { k: 'gmg_horimetro', l: 'Horímetro (h)', t: 'number' },
@@ -39,9 +40,9 @@ window.APP_CONFIG = {
     },
     {
       id: 'motor', titulo: 'Motor', campos: [
-        { k: 'mot_fabricante', l: 'Fabricante', t: 'text', req: true },
-        { k: 'mot_modelo', l: 'Modelo', t: 'text', req: true },
-        { k: 'mot_serie', l: 'Nº de série', t: 'text', req: true },
+        { k: 'mot_fabricante', l: 'Fabricante', t: 'text', req: true, base: 'mot_fab' },
+        { k: 'mot_modelo', l: 'Modelo', t: 'text', req: true, base: 'mot_modelo' },
+        { k: 'mot_serie', l: 'Nº de série', t: 'text', req: true, base: 'mot_serie' },
         { k: 'mot_potencia_cv', l: 'Potência (cv)', t: 'number' },
         { k: 'mot_combustivel', l: 'Combustível', t: 'select', req: true, op: ['Diesel', 'Gás natural', 'GLP', 'Gasolina', 'Outro'] },
         { k: 'mot_cilindros', l: 'Nº de cilindros', t: 'number' },
@@ -50,13 +51,16 @@ window.APP_CONFIG = {
       ]
     },
     {
-      id: 'alternador', titulo: 'Alternador', campos: [
-        { k: 'alt_fabricante', l: 'Fabricante', t: 'text' },
-        { k: 'alt_modelo', l: 'Modelo', t: 'text' },
-        { k: 'alt_serie', l: 'Nº de série', t: 'text' },
-        { k: 'alt_potencia_kva', l: 'Potência (kVA)', t: 'number' },
-        { k: 'alt_tensao', l: 'Tensão (V)', t: 'select', op: ['220/127', '380/220', '440/254', '480/277', 'Outra'] },
-        { k: 'alt_fases', l: 'Fases', t: 'select', op: ['Trifásico', 'Monofásico'] },
+      id: 'usca', titulo: 'USCA (Unidade de Supervisão)', campos: [
+        { k: 'usca_existe', l: 'Possui USCA', t: 'select', req: true, op: ['Sim', 'Não'] },
+        { k: 'usca_fabricante', l: 'Fabricante', t: 'text', base: 'usca_fab' },
+        { k: 'usca_modelo', l: 'Modelo', t: 'text', base: 'usca_modelo' },
+        { k: 'usca_tipo', l: 'Tipo', t: 'select', base: 'usca_tipo', op: ['Automática', 'Automática / manual', 'Singelo (manual)', 'Digital / microprocessada', 'Analógica / eletromecânica', 'Retrofit', 'Outro'] },
+        { k: 'usca_serie', l: 'Nº de série', t: 'text' },
+        { k: 'usca_modo', l: 'Modo de operação', t: 'select', op: ['Automático', 'Manual', 'Desligado / bloqueado'] },
+        { k: 'usca_comunicacao', l: 'Comunicação', t: 'select', op: ['Nenhuma', 'RS-485 / Modbus', 'Ethernet', 'GPRS / 4G', 'Outra'] },
+        { k: 'usca_telemetria', l: 'Telemetria ativa', t: 'select', op: ['Sim', 'Não', 'Não sei'] },
+        { k: 'usca_alarmes', l: 'Alarmes ativos', t: 'textarea' },
       ]
     },
     {
@@ -71,15 +75,13 @@ window.APP_CONFIG = {
       ]
     },
     {
-      id: 'usca', titulo: 'USCA (Unidade de Supervisão)', campos: [
-        { k: 'usca_existe', l: 'Possui USCA', t: 'select', req: true, op: ['Sim', 'Não'] },
-        { k: 'usca_fabricante', l: 'Fabricante', t: 'text' },
-        { k: 'usca_modelo', l: 'Modelo', t: 'text' },
-        { k: 'usca_serie', l: 'Nº de série', t: 'text' },
-        { k: 'usca_modo', l: 'Modo de operação', t: 'select', op: ['Automático', 'Manual', 'Desligado / bloqueado'] },
-        { k: 'usca_comunicacao', l: 'Comunicação', t: 'select', op: ['Nenhuma', 'RS-485 / Modbus', 'Ethernet', 'GPRS / 4G', 'Outra'] },
-        { k: 'usca_telemetria', l: 'Telemetria ativa', t: 'select', op: ['Sim', 'Não', 'Não sei'] },
-        { k: 'usca_alarmes', l: 'Alarmes ativos', t: 'textarea' },
+      id: 'alternador', titulo: 'Alternador', campos: [
+        { k: 'alt_fabricante', l: 'Fabricante', t: 'text' },
+        { k: 'alt_modelo', l: 'Modelo', t: 'text' },
+        { k: 'alt_serie', l: 'Nº de série', t: 'text' },
+        { k: 'alt_potencia_kva', l: 'Potência (kVA)', t: 'number' },
+        { k: 'alt_tensao', l: 'Tensão (V)', t: 'select', op: ['220/127', '380/220', '440/254', '480/277', 'Outra'] },
+        { k: 'alt_fases', l: 'Fases', t: 'select', op: ['Trifásico', 'Monofásico'] },
       ]
     },
     {
@@ -100,20 +102,22 @@ window.APP_CONFIG = {
     },
   ],
 
-  // Categorias de foto (cada uma aceita várias fotos)
+  // Categorias de foto (cada uma aceita várias fotos).
+  // req = obrigatória para finalizar; dispensa = não obrigatória quando o campo tem o valor indicado
   FOTOS: [
-    { k: 'visao_geral', l: 'Visão geral do GMG', req: true },
+    { k: 'visao_geral', l: 'GMG – visão geral', req: true },
     { k: 'placa_gmg', l: 'Placa de identificação do GMG', req: true },
-    { k: 'motor', l: 'Motor', req: true },
-    { k: 'placa_motor', l: 'Placa do motor', req: true },
-    { k: 'placa_alternador', l: 'Placa do alternador' },
+    { k: 'usca', l: 'USCA (painel completo)', req: true, dispensa: { k: 'usca_existe', v: 'Não' } },
     { k: 'tanque', l: 'Tanque de combustível', req: true },
+    { k: 'placa_motor', l: 'Placa do motor' },
+    { k: 'motor', l: 'Motor' },
+    { k: 'usca_tela', l: 'USCA – tela / alarmes' },
     { k: 'nivel_tanque', l: 'Indicador de nível do tanque' },
-    { k: 'usca', l: 'USCA', req: true },
+    { k: 'placa_alternador', l: 'Placa do alternador' },
     { k: 'horimetro', l: 'Horímetro' },
     { k: 'baterias', l: 'Baterias' },
     { k: 'qta', l: 'QTA' },
     { k: 'fachada', l: 'Fachada / acesso da estação' },
-    { k: 'outras', l: 'Outras' },
+    { k: 'outras', l: 'Outras (avarias, vazamentos etc.)' },
   ],
 };

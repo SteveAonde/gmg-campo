@@ -83,3 +83,10 @@ details.sec > summary > span:first-child { flex: 1; }
 .modal-box { background: var(--card); color: var(--txt); border-radius: 14px; padding: 18px; width: 100%; max-width: 420px; max-height: 80%; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
 .modal-msg { white-space: pre-line; margin: 0 0 8px; }
 .modal-acoes { justify-content: flex-end; }
+.base { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-weight: 500; font-size: 13px; }
+.base:empty { display: none; }
+.base .btn.small { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.badge.afazer { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.fotocat.obrig { background: color-mix(in srgb, var(--pri) 6%, transparent); border-radius: 10px; padding: 12px 10px; margin: 6px 0; border-top: 0; }
+.fotocat.obrig.falta { background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.mt8 { margin-top: 8px; }

@@ -4,13 +4,58 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.0.0';
+const VERSAO = '1.1.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
 const agoraISO = () => new Date().toISOString();
 const fmtData = (iso) => iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
 const CAT_LABEL = Object.fromEntries(CFG.FOTOS.map((f) => [f.k, f.l]));
+const CAMPOS = CFG.SECOES.flatMap((s) => s.campos.map((c) => ({ ...c, secao: s.titulo })));
+const norm = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const SEM_INFO = /N[AÃ]O (INFORMADO|FOTOGRAFADO)|LEVANTAR|^-+$/i;
+const dataBR = (s) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(s || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : (s || '9999'); };
+
+// Dado da base (aba GMG_BASE) para a estação/GMG da vistoria
+function baseGmg(v) {
+  const e = v && S.estMap.get(v.estacao);
+  if (!e || !e.gmgs || !e.gmgs.length) return null;
+  return e.gmgs.find((g) => Number(g.n) === Number(v.gmgNum)) || null;
+}
+function valorBase(c, v) {
+  const b = baseGmg(v);
+  if (!b || !c.base) return null;
+  const x = String(b[c.base] ?? '').trim();
+  return x && !SEM_INFO.test(x) ? x : '';
+}
+function opcaoPara(c, val) {
+  const n = norm(val);
+  const o = c.op.find((x) => norm(x) === n);
+  if (o) return o;
+  if (c.k === 'usca_tipo') {
+    if (/RETROFIT/.test(n)) return 'Retrofit';
+    if (/AUTOM/.test(n) && /MANUAL/.test(n)) return 'Automática / manual';
+    if (/AUTOM/.test(n)) return 'Automática';
+    if (/SINGELO|MANUAL/.test(n)) return 'Singelo (manual)';
+    if (/DIGITAL|MICRO/.test(n)) return 'Digital / microprocessada';
+    if (/ANALOG|ELETROMEC/.test(n)) return 'Analógica / eletromecânica';
+  }
+  return null;
+}
+function confere(c, base, val) {
+  if (c.t === 'number') return Number(String(val).replace(',', '.')) === Number(String(base).replace(',', '.'));
+  if (c.t === 'select') return val === opcaoPara(c, base);
+  return norm(val) === norm(base);
+}
+function divergencias(v) {
+  const out = [];
+  for (const c of CAMPOS) {
+    const b = valorBase(c, v);
+    const val = v.dados[c.k] ?? '';
+    if (b && val !== '' && !confere(c, b, val)) out.push(`${c.secao} – ${c.l}: base "${b}" → campo "${val}"`);
+  }
+  return out;
+}
 
 // ------------------------------------------------------------------ IndexedDB
 const DB = (() => {
@@ -225,6 +270,8 @@ function montarPayloadVistoria(v) {
       campos.push({ k: c.k, l: `${sec.titulo} – ${c.l}`, v: val });
     }
   }
+  const div = divergencias(v);
+  campos.push({ k: 'conf_div', l: 'Conferência – Divergências da base', v: div.length ? div.join(' | ') : (baseGmg(v) ? 'Nenhuma' : 'Sem dados na base') });
   return {
     id: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
     criadoEm: v.criadoEm, finalizadoEm: v.finalizadoEm,
@@ -315,11 +362,44 @@ function renderLogin(erro) {
     btn.disabled = true; btn.textContent = 'Verificando…';
     try {
       const j = await api('login', { matricula, pin });
-      S.user = { matricula, pin, nome: j.nome };
+      S.user = { matricula, pin, nome: j.nome, trocarSenha: !!j.trocarSenha };
       await DB.put('meta', S.user, 'usuario');
       await baixarEstacoes(true);
+      if (S.user.trocarSenha) return renderSenha();
       renderHome();
     } catch (e) { renderLogin(e.message); }
+  };
+}
+
+function renderSenha(erro) {
+  S.view = 'senha';
+  app().innerHTML = `
+    <section class="card">
+      <h1>Crie sua senha</h1>
+      <p class="muted">Olá, ${esc(S.user.nome)}. No primeiro acesso, troque a senha inicial por uma senha só sua (4 a 8 números).</p>
+      <form id="fsenha">
+        <label>Nova senha<input name="nova" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" required autocomplete="new-password"></label>
+        <label>Repita a nova senha<input name="conf" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" required autocomplete="new-password"></label>
+        ${erro ? `<p class="erro">${esc(erro)}</p>` : ''}
+        <button class="btn primary big block" type="submit">Salvar senha</button>
+      </form>
+    </section>`;
+  $('#fsenha').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const nova = String(fd.get('nova')).trim(), conf = String(fd.get('conf')).trim();
+    if (!/^\d{4,8}$/.test(nova)) return renderSenha('Use de 4 a 8 números.');
+    if (nova !== conf) return renderSenha('As senhas não são iguais.');
+    if (nova === '1234') return renderSenha('Escolha uma senha diferente da inicial.');
+    const btn = ev.target.querySelector('button');
+    btn.disabled = true; btn.textContent = 'Salvando…';
+    try {
+      await api('senha', { nova });
+      S.user = { ...S.user, pin: nova, trocarSenha: false };
+      await DB.put('meta', S.user, 'usuario');
+      toast('Senha alterada. Use a nova senha nos próximos acessos.');
+      renderHome();
+    } catch (e) { renderSenha(e.message); }
   };
 }
 
@@ -349,6 +429,32 @@ async function renderHome() {
     </button>`;
   };
 
+  const minhas = S.estacoes.filter((e) => e.tec && e.tec === String(S.user.matricula).toUpperCase())
+    .sort((a, b) => dataBR(a.data).localeCompare(dataBR(b.data)) || a.id.localeCompare(b.id));
+  const statusEst = (e) => {
+    const lv = vs.filter((v) => v.estacao === e.id);
+    const env = new Set(lv.filter((v) => v.status === 'enviada').map((v) => v.gmgNum)).size;
+    const qtd = e.qtd || 1;
+    if (env >= qtd) return ['enviada', 'Concluída'];
+    if (lv.some((v) => v.status === 'pendente')) return ['pendente', 'A enviar'];
+    if (lv.some((v) => v.status === 'rascunho')) return ['rascunho', 'Em andamento'];
+    if (env) return ['pendente', `${env}/${qtd} GMG`];
+    return ['', 'A fazer'];
+  };
+  const minhasHTML = minhas.length ? `
+    <details class="card sec" ${minhas.some((e) => statusEst(e)[0] !== 'enviada') ? 'open' : ''}>
+      <summary><span>Minhas estações</span><span class="muted small">${minhas.filter((e) => statusEst(e)[0] === 'enviada').length}/${minhas.length} concluídas</span></summary>
+      <div class="list mt8">${minhas.map((e) => {
+        const [cls, txt] = statusEst(e);
+        const pot = (e.gmgs || []).map((g) => g.potencia).filter(Boolean).join(' + ');
+        return `<button class="item" data-act="iniciar" data-est="${esc(e.id)}">
+          <div class="item-main"><strong>${esc(e.id)}</strong>
+            <div class="muted small">${esc(e.loc || '')}${e.data ? ' · prevista ' + esc(e.data) : ''}</div>
+            <div class="muted small">${e.qtd > 1 ? e.qtd + ' GMG · ' : ''}${pot ? pot + ' kVA' : ''}</div></div>
+          <span class="badge ${cls || 'afazer'}">${txt}</span></button>`;
+      }).join('')}</div>
+    </details>` : '';
+
   app().innerHTML = `
     <section class="card sync ${pend.length ? 'has-pend' : ''}">
       <div class="row between">
@@ -361,6 +467,7 @@ async function renderHome() {
       </div>
     </section>
     <button class="btn primary big block" data-act="nova">＋ Nova vistoria</button>
+    ${minhasHTML}
     ${rasc.length ? `<h2>Rascunhos</h2><div class="list">${rasc.map(item).join('')}</div>` : ''}
     ${pend.length ? `<h2>Aguardando envio</h2><div class="list">${pend.map(item).join('')}</div>` : ''}
     ${env.length ? `<h2>Enviadas</h2><div class="list">${env.map(item).join('')}</div>` : ''}
@@ -374,10 +481,10 @@ async function renderHome() {
     </section>`;
 }
 
-async function novaVistoria() {
+async function novaVistoria(estacao = '', gmgNum = 1) {
   const v = {
     id: uid(), status: 'rascunho', criadoEm: agoraISO(), atualizadoEm: agoraISO(),
-    estacao: '', gmgNum: 1, gps: null, dados: {}, enviadoDados: false,
+    estacao, gmgNum, gps: null, dados: {}, enviadoDados: false,
   };
   await DB.put('vistorias', v);
   abrirVistoria(v.id);
@@ -400,7 +507,7 @@ async function abrirVistoria(id) {
     else if (c.t === 'number') inp = `<input data-k="${c.k}" type="text" inputmode="decimal" value="${esc(val)}" ${dis}>`;
     else if (c.t === 'month') inp = `<input data-k="${c.k}" type="month" value="${esc(val)}" ${dis}>`;
     else inp = `<input data-k="${c.k}" type="text" value="${esc(val)}" autocapitalize="characters" ${dis}>`;
-    return `<label class="campo">${lab}${inp}</label>`;
+    return `<label class="campo">${lab}${inp}${c.base ? `<span class="base" data-base="${c.k}"></span>` : ''}</label>`;
   };
 
   app().innerHTML = `
@@ -413,7 +520,7 @@ async function abrirVistoria(id) {
       <label class="campo">Estação (UF-LOC-EST) <b class="req">*</b>
         <input id="estacao" list="lista-est" value="${esc(v.estacao)}" placeholder="ex.: MG-PCS-MOR" autocapitalize="characters" autocomplete="off" spellcheck="false" ${ro ? 'disabled' : ''}>
       </label>
-      <datalist id="lista-est">${ro ? '' : S.estacoes.map((e) => `<option value="${esc(e.id)}">${esc(e.nome || '')}</option>`).join('')}</datalist>
+      <datalist id="lista-est">${ro ? '' : S.estacoes.map((e) => `<option value="${esc(e.id)}">${esc(e.nome || e.loc || '')}</option>`).join('')}</datalist>
       <div id="estinfo" class="small"></div>
       <label class="campo">Nº do GMG na estação
         <select id="gmgNum" ${ro ? 'disabled' : ''}>${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n == v.gmgNum ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -427,7 +534,7 @@ async function abrirVistoria(id) {
       </details>`).join('')}
     <section class="card">
       <h2 class="mt0">Fotos</h2>
-      <p class="muted small">Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
+      <p class="muted small">Obrigatórias (*): GMG, placa de identificação, USCA e tanque. Tire também as outras quando forem relevantes. Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
       <div id="fotos"></div>
     </section>
     <div class="acoes">
@@ -442,7 +549,27 @@ async function abrirVistoria(id) {
   atualizarEstInfo();
   atualizarGpsBox();
   atualizarContadores();
+  atualizarBase();
   renderFotos();
+}
+
+function atualizarBase() {
+  if (!S.v) return;
+  const ro = S.v.status !== 'rascunho';
+  const temBase = !!baseGmg(S.v);
+  for (const c of CAMPOS) {
+    if (!c.base) continue;
+    const el = document.querySelector(`[data-base="${c.k}"]`);
+    if (!el) continue;
+    if (!temBase) { el.innerHTML = ''; continue; }
+    const b = valorBase(c, S.v);
+    const val = S.v.dados[c.k] ?? '';
+    if (!b) { el.innerHTML = '<span class="aviso">Base: sem informação – levantar em campo</span>'; continue; }
+    if (val !== '' && confere(c, b, val)) { el.innerHTML = `<span class="ok">✓ Confere com a base</span>`; continue; }
+    const podeUsar = !ro && (c.t !== 'select' || opcaoPara(c, b));
+    el.innerHTML = `${val !== '' ? '<span class="aviso">≠ Diferente da base:</span>' : '<span class="muted">Base:</span>'} <b>${esc(b)}</b>
+      ${podeUsar ? `<button type="button" class="btn small" data-act="usarbase" data-k="${c.k}">✓ Confere</button>` : ''}`;
+  }
 }
 
 function atualizarEstInfo() {
@@ -460,7 +587,13 @@ function atualizarEstInfo() {
       ? ` · <span class="aviso">⚠ você está a ${km.toFixed(1)} km da coordenada cadastrada</span>`
       : ` · <span class="ok">✓ ${Math.round(km * 1000)} m da estação</span>`;
   }
-  el.innerHTML = `<span class="ok">✓</span> ${esc(e.nome || '')}${e.loc ? ' – ' + esc(e.loc) : ''}${d}`;
+  const q = e.qtd || 1;
+  const b = baseGmg(S.v);
+  el.innerHTML = `<span class="ok">✓</span> ${esc(e.nome || e.loc || '')}${e.nome && e.loc ? ' – ' + esc(e.loc) : ''}${d}
+    ${e.end ? `<div class="muted">${esc(e.end)}</div>` : ''}
+    <div class="muted">${q > 1 ? `<b>Esta estação tem ${q} GMG</b> – faça uma vistoria para cada. ` : ''}${e.data ? 'Prevista: ' + esc(e.data) : ''}</div>
+    ${b ? `<div class="muted">Base do GMG ${S.v.gmgNum}: ${esc(b.potencia || '?')} kVA · motor ${esc(b.mot_fab || '?')}. Confira os campos marcados com "Base".</div>`
+        : (e.gmgs && e.gmgs.length ? `<div class="aviso">Sem dados na base para o GMG ${S.v.gmgNum}.</div>` : '')}`;
 }
 
 function atualizarGpsBox() {
@@ -498,8 +631,9 @@ async function renderFotos() {
   fotos.sort((a, b) => a.capturadaEm.localeCompare(b.capturadaEm));
   el.innerHTML = CFG.FOTOS.map((cat) => {
     const fs = fotos.filter((f) => f.categoria === cat.k);
-    return `<div class="fotocat ${cat.req && !fs.length ? 'falta' : ''}">
-      <div class="row between"><span>${esc(cat.l)}${cat.req ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${fs.length || ''}</span></div>
+    const ob = fotoObrigatoria(cat, S.v);
+    return `<div class="fotocat ${ob ? 'obrig' : ''} ${ob && !fs.length ? 'falta' : ''}">
+      <div class="row between"><span>${esc(cat.l)}${ob ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${fs.length || ''}</span></div>
       ${fs.length ? `<div class="thumbs">${fs.map((f) => `
         <figure class="th">
           <img src="${f.thumb}" alt="" data-act="verfoto" data-id="${f.id}">
@@ -519,6 +653,10 @@ const salvarVistoria = debounce(async () => {
   await DB.put('vistorias', S.v);
 }, 400);
 
+function fotoObrigatoria(cat, v) {
+  return !!cat.req && !(cat.dispensa && (v.dados[cat.dispensa.k] ?? '') === cat.dispensa.v);
+}
+
 function validar(v, fotos) {
   const faltas = [];
   if (!CFG.PADRAO_ESTACAO.test(v.estacao || '')) faltas.push('Estação (formato UF-LOC-EST)');
@@ -529,7 +667,7 @@ function validar(v, fotos) {
   }
   const avisos = [];
   if (!v.gps) avisos.push('Posição GPS da vistoria não registrada');
-  for (const cat of CFG.FOTOS) if (cat.req && !fotos.some((f) => f.categoria === cat.k)) avisos.push('Foto: ' + cat.l);
+  for (const cat of CFG.FOTOS) if (fotoObrigatoria(cat, v) && !fotos.some((f) => f.categoria === cat.k)) faltas.push('Foto: ' + cat.l);
   return { faltas, avisos };
 }
 
@@ -543,6 +681,28 @@ document.addEventListener('click', async (ev) => {
   try {
     switch (act) {
       case 'nova': return novaVistoria();
+      case 'iniciar': {
+        const id = b.dataset.est;
+        const lv = (await DB.all('vistorias')).filter((v) => v.estacao === id);
+        const r = lv.find((v) => v.status === 'rascunho');
+        if (r) return abrirVistoria(r.id);
+        const e = S.estMap.get(id);
+        const feitos = new Set(lv.map((v) => Number(v.gmgNum)));
+        let n = 1;
+        while (feitos.has(n) && n < (e?.qtd || 1)) n++;
+        if (feitos.has(n) && !await dialogo(`Já existe vistoria do GMG ${n} desta estação neste aparelho. Criar outra?`, { ok: 'Criar', cancelar: 'Cancelar' })) return;
+        return novaVistoria(id, n);
+      }
+      case 'usarbase': {
+        const c = CAMPOS.find((x) => x.k === b.dataset.k);
+        const bv = valorBase(c, S.v);
+        const val = c.t === 'select' ? opcaoPara(c, bv) : bv;
+        if (val == null) return;
+        const el = document.querySelector(`[data-k="${c.k}"]`);
+        el.value = val;
+        S.v.dados[c.k] = val; salvarVistoria(); atualizarContadores(); atualizarBase();
+        return;
+      }
       case 'abrir': return abrirVistoria(b.dataset.id);
       case 'sync': return sincronizar(true);
       case 'estacoes': await baixarEstacoes(false); return renderHome();
@@ -602,14 +762,14 @@ document.addEventListener('input', (ev) => {
     const pos = t.selectionStart;
     t.value = t.value.toUpperCase().replace(/\s+/g, '').replace(/_/g, '-');
     try { t.setSelectionRange(pos, pos); } catch { /* alguns tipos não suportam */ }
-    S.v.estacao = t.value; atualizarEstInfo();
-  } else if (t.id === 'gmgNum') S.v.gmgNum = Number(t.value);
-  else if (t.dataset.k) { S.v.dados[t.dataset.k] = t.value.trim() === '' ? '' : t.value; atualizarContadores(); }
+    S.v.estacao = t.value; atualizarEstInfo(); atualizarBase();
+  } else if (t.id === 'gmgNum') { S.v.gmgNum = Number(t.value); atualizarEstInfo(); atualizarBase(); }
+  else if (t.dataset.k) { S.v.dados[t.dataset.k] = t.value.trim() === '' ? '' : t.value; atualizarContadores(); atualizarBase(); if (t.dataset.k === 'usca_existe') renderFotos(); }
   else return;
   salvarVistoria();
 });
 document.addEventListener('change', (ev) => {
-  if (ev.target.id === 'gmgNum' && S.v) { S.v.gmgNum = Number(ev.target.value); salvarVistoria(); }
+  if (ev.target.id === 'gmgNum' && S.v) { S.v.gmgNum = Number(ev.target.value); salvarVistoria(); atualizarEstInfo(); atualizarBase(); }
 });
 
 async function aoEscolherFotos(ev) {
@@ -677,6 +837,7 @@ setInterval(() => sincronizar(false), 5 * 60 * 1000);
     return;
   }
   if (!S.user) return renderLogin();
+  if (S.user.trocarSenha) return renderSenha();
   await renderHome();
   sincronizar(false);
 })();
