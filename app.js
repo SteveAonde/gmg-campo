@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.6.0';
+const VERSAO = '1.6.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -209,10 +209,29 @@ async function baixarEstacoes(silencioso) {
     S.estAtualizadoEm = agoraISO();
     await DB.put('meta', { lista: S.estacoes, em: S.estAtualizadoEm }, 'estacoes');
     indexarEstacoes();
-    if (!silencioso) toast(`${S.estacoes.length} estações atualizadas.`);
+    const removidas = await limparEnviadasRemovidas();
+    if (!silencioso) toast(`${S.estacoes.length} estações atualizadas.${removidas ? ` ${removidas} vistoria(s) apagada(s) da planilha foram removidas do aparelho.` : ''}`);
   } catch (e) {
     if (!silencioso) toast('Não foi possível atualizar estações: ' + e.message, 5000);
   }
+}
+// A planilha é a referência: vistorias enviadas que não existem mais nela saem do aparelho.
+// Rascunhos e vistorias ainda não enviadas nunca são apagados.
+async function limparEnviadasRemovidas() {
+  let n = 0;
+  try {
+    const vs = await DB.all('vistorias');
+    for (const v of vs) {
+      if (v.status !== 'enviada') continue;
+      const e = S.estMap.get(String(v.estacao).toUpperCase());
+      if (!e || !Array.isArray(e.feitos)) continue;                 // sem informação do servidor: não mexe
+      if (e.feitos.some((f) => Number(f.n) === Number(v.gmgNum))) continue;
+      for (const f of await DB.byIndex('fotos', 'vistoriaId', v.id)) await DB.del('fotos', f.id);
+      await DB.del('vistorias', v.id);
+      n++;
+    }
+  } catch (e) { console.warn('limpeza', e); }
+  return n;
 }
 function indexarEstacoes() { S.estMap = new Map(S.estacoes.map((e) => [String(e.id).toUpperCase(), e])); }
 
