@@ -1,6 +1,6 @@
 // Service worker: guarda o app no aparelho para abrir sem internet.
 // Ao publicar uma nova versão, altere CACHE (ex.: gmg-v1.0.1).
-const CACHE = 'gmg-v1.6.1';
+const CACHE = 'gmg-v1.7.0';
 const ARQUIVOS = [
   './', './index.html', './style.css', './config.js', './app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',

@@ -32,7 +32,7 @@ window.APP_CONFIG = {
     { k: 'potencia', base: 'potencia', l: 'Potência (kVA)', t: 'number' },
     { k: 'usca_fab', base: 'usca_fab', l: 'Fabricante USCA' },
     { k: 'usca_modelo', base: 'usca_modelo', l: 'Modelo USCA / GMG' },
-    { k: 'usca_tipo', base: 'usca_tipo', l: 'Tipo USCA', sug: ['Automática', 'Automática / manual', 'Singelo (manual)', 'Digital / microprocessada', 'Analógica / eletromecânica', 'Retrofit'] },
+    { k: 'usca_tipo', base: 'usca_tipo', l: 'Tipo USCA', lista: true },   // lista = opções tiradas da coluna da planilha
     { k: 'mot_fab', base: 'mot_fab', l: 'Fabricante motor', sug: ['MWM', 'CUMMINS', 'PERKINS', 'IVECO', 'SCANIA', 'TOYAMA', 'NAGANO', 'FORD'] },
     { k: 'mot_modelo', base: 'mot_modelo', l: 'Modelo motor' },
     { k: 'mot_serie', base: 'mot_serie', l: 'Nº série motor' },

@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.6.1';
+const VERSAO = '1.7.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -639,6 +639,21 @@ async function abrirVistoria(id, opts = {}) {
   renderFotos();
 }
 
+// Valores distintos da coluna na planilha GMG_BASE (sem repetir grafias, mais frequentes primeiro)
+function opcoesDaBase(it) {
+  const cont = new Map();
+  for (const e of S.estacoes) for (const g of e.gmgs || []) {
+    const x = limpaBase(g[it.base]);
+    if (!x) continue;
+    const k = norm(x);
+    const o = cont.get(k) || { n: 0, grafias: new Map() };
+    o.n++; o.grafias.set(x, (o.grafias.get(x) || 0) + 1);
+    cont.set(k, o);
+  }
+  return [...cont.values()].sort((a, b) => b.n - a.n)
+    .map((o) => [...o.grafias.entries()].sort((a, b) => b[1] - a[1])[0][0]);
+}
+
 function renderConf() {
   const el = $('#conf'); if (!el || !S.v) return;
   const v = S.v, ro = v.status !== 'rascunho';
@@ -681,7 +696,12 @@ function renderConf() {
                : `<button class="btn small primary" data-act="conf-corr" data-k="${it.k}">✎ Preencher</button>`}
           <button class="btn small ghost" data-act="conf-ni" data-k="${it.k}">Não identificado</button></div>`;
       } else if (editando && !ro) {
-        corpo = `<input data-ck="${it.k}" ${it.t === 'number' ? 'inputmode="decimal"' : 'autocapitalize="characters"'} ${it.sug ? `list="sug-${it.k}"` : ''} value="${esc(val)}" placeholder="Valor encontrado em campo">
+        const ops = it.lista ? opcoesDaBase(it) : null;
+        const usarLista = ops && ops.length && !v.outro?.[it.k];
+        const campoHTML = usarLista
+          ? `<select data-ck="${it.k}"><option value="">Selecione…</option>${[...ops, ...(val && !ops.includes(val) ? [val] : [])].map((o) => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="__outro">✎ Outro (digitar)</option></select>`
+          : `<input data-ck="${it.k}" ${it.t === 'number' ? 'inputmode="decimal"' : 'autocapitalize="characters"'} ${it.sug ? `list="sug-${it.k}"` : ''} value="${esc(val)}" placeholder="Valor encontrado em campo">`;
+        corpo = `${campoHTML}
           ${it.sug ? `<datalist id="sug-${it.k}">${it.sug.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}
           <div class="row between small"><span class="aviso">${bv ? 'Corrigindo o valor da planilha' : 'Valor levantado em campo'}</span>
           <span class="row" style="gap:8px"><button class="btn small ghost" data-act="conf-alt" data-k="${it.k}">Cancelar</button>
@@ -842,13 +862,14 @@ document.addEventListener('click', async (ev) => {
         if (act === 'conf-salvar') {
           const el = document.querySelector(`[data-ck="${it.k}"]`);
           const val = (el ? el.value : S.v.dados[it.k] ?? '').trim();
+          if (val === '__outro') { toast('Digite o valor encontrado.'); return; }
           if (!val) { toast('Digite o valor encontrado, ou toque em Cancelar.'); el?.focus(); return; }
           S.v.dados[it.k] = val; delete S.v.edit[it.k];
         }
         else if (act === 'conf-ok') { S.v.conf[it.k] = 'ok'; S.v.dados[it.k] = bv; delete S.v.edit[it.k]; }
         else if (act === 'conf-corr') { S.v.conf[it.k] = bv ? 'corr' : 'lev'; S.v.dados[it.k] = bv; S.v.edit[it.k] = true; }
         else if (act === 'conf-ni') { S.v.conf[it.k] = 'ni'; S.v.dados[it.k] = ''; delete S.v.edit[it.k]; }
-        else { delete S.v.conf[it.k]; delete S.v.edit[it.k]; }
+        else { delete S.v.conf[it.k]; delete S.v.edit[it.k]; if (S.v.outro) delete S.v.outro[it.k]; }
         salvarVistoria(); renderConf();
         if (act === 'conf-corr') { const el = document.querySelector(`[data-ck="${it.k}"]`); el?.focus(); el?.select?.(); }
         else document.querySelector('.ci.atual')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -919,7 +940,13 @@ document.addEventListener('input', (ev) => {
     S.v.estacao = t.value; atualizarEstInfo(); renderConf();
   } else if (t.id === 'gmgNum') { S.v.gmgNum = Number(t.value); atualizarEstInfo(); renderConf(); }
   else if (t.dataset.k) { S.v.dados[t.dataset.k] = t.value.trim() === '' ? '' : t.value; atualizarContadores(); if (t.dataset.k === 'gmg_situacao') { renderConf(); renderFotos(); } }
-  else if (t.dataset.ck) { S.v.dados[t.dataset.ck] = t.value; }
+  else if (t.dataset.ck) {
+    if (t.value === '__outro') {
+      const k = t.dataset.ck;
+      S.v.outro ||= {}; S.v.outro[k] = true; S.v.dados[k] = '';
+      renderConf(); document.querySelector(`[data-ck="${k}"]`)?.focus();
+    } else S.v.dados[t.dataset.ck] = t.value;
+  }
   else return;
   salvarVistoria();
 });
@@ -985,7 +1012,14 @@ setInterval(() => sincronizar(false), 5 * 60 * 1000);
   if ('serviceWorker' in navigator) {
     // updateViaCache: 'none' → o navegador sempre confere se há sw.js novo no servidor
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
-      .then((reg) => { reg.update().catch(() => {}); setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000); })
+      .then((reg) => {
+        const checar = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+        checar();
+        setInterval(checar, 30 * 60 * 1000);
+        // ao voltar para o app (sem fechar), procura versão nova
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checar(); });
+        window.addEventListener('focus', checar);
+      })
       .catch((e) => console.warn('SW', e));
     // Quando uma versão nova assume, recarrega para usá-la (os dados ficam no aparelho)
     let recarregou = false;
