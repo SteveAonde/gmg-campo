@@ -90,3 +90,11 @@ details.sec > summary > span:first-child { flex: 1; }
 .fotocat.obrig { background: color-mix(in srgb, var(--pri) 6%, transparent); border-radius: 10px; padding: 12px 10px; margin: 6px 0; border-top: 0; }
 .fotocat.obrig.falta { background: color-mix(in srgb, var(--warn) 10%, transparent); }
 .mt8 { margin-top: 8px; }
+.ci { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; transition: opacity .2s; }
+.ci.atual { border: 2px solid var(--pri); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pri) 15%, transparent); }
+.ci.feito { background: var(--bg); }
+.ci.espera { opacity: .55; }
+.ci-lab { font-weight: 700; }
+.ci-base { font-size: 14px; margin: 2px 0 6px; }
+.ci input { margin: 4px 0 6px; }
+.ci .row.gap { margin-top: 4px; }
