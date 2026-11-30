@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.3.1';
+const VERSAO = '1.3.2';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -769,7 +769,10 @@ document.addEventListener('click', async (ev) => {
         if (pend && !await dialogo(`Há ${pend} vistoria(s) não enviada(s) neste aparelho. Elas continuarão salvas. Sair mesmo assim?`, { ok: 'Sair', cancelar: 'Ficar' })) return;
         S.user = null; await DB.del('meta', 'usuario'); return renderLogin();
       }
-      case 'voltar': await DB.put('vistorias', { ...S.v, atualizadoEm: agoraISO() }); return renderHome();
+      case 'voltar':
+        await DB.put('vistorias', { ...S.v, atualizadoEm: agoraISO() });
+        if (window.__versaoNova) return location.reload();
+        return renderHome();
       case 'gpsfix':
         if (GPS.last) { S.v.gps = { ...GPS.last, em: agoraISO() }; salvarVistoria(); atualizarGpsBox(); atualizarEstInfo(); toast('Posição registrada.'); }
         return;
@@ -883,7 +886,21 @@ setInterval(() => sincronizar(false), 5 * 60 * 1000);
 // ------------------------------------------------------------------ Início
 (async function init() {
   atualizarRede();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+  if ('serviceWorker' in navigator) {
+    // updateViaCache: 'none' → o navegador sempre confere se há sw.js novo no servidor
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then((reg) => { reg.update().catch(() => {}); setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000); })
+      .catch((e) => console.warn('SW', e));
+    // Quando uma versão nova assume, recarrega para usá-la (os dados ficam no aparelho)
+    let recarregou = false;
+    const tinhaVersao = !!navigator.serviceWorker.controller;   // na 1ª instalação não recarrega
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (recarregou || !tinhaVersao) return;
+      recarregou = true;
+      if (S.view === 'form') { window.__versaoNova = true; return toast('Nova versão do app instalada. Ela será usada ao voltar para a tela inicial.', 6000); }
+      location.reload();
+    });
+  }
   try { await navigator.storage?.persist?.(); } catch { /* opcional */ }
   if (window.GMG_ANTES_INICIO) { try { await window.GMG_ANTES_INICIO(); } catch (e) { console.error(e); } }
   try {
