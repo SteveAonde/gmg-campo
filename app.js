@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.9.1';
+const VERSAO = '1.10.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -586,10 +586,12 @@ async function renderHome() {
   const minhasHTML = minhas.length ? `
     <details class="card sec" ${minhas.some((e) => statusEst(e)[0] !== 'enviada') ? 'open' : ''}>
       <summary><span>Minhas estações</span><span class="muted small">${minhas.filter((e) => statusEst(e)[0] === 'enviada').length}/${minhas.length} concluídas</span></summary>
-      <div class="list mt8">${minhas.map((e) => {
+      <div class="list mt8">${minhas.map((e, i, arr) => {
+        const proxima = arr.find((x) => !['enviada', 'pendente'].includes(statusEst(x)[0])) === e;
         const [cls, txt] = statusEst(e);
         const pot = (e.gmgs || []).map((g) => g.potencia).filter(Boolean).join(' + ');
-        return `<button class="item" data-act="iniciar" data-est="${esc(e.id)}">
+        return `<button class="item est ${cls || 'afazer'} ${proxima ? 'proxima' : ''}" data-act="iniciar" data-est="${esc(e.id)}">
+          ${proxima ? '<span class="tag-proxima">Próxima</span>' : ''}
           <div class="item-main"><strong>${esc(e.id)}</strong>
             <div class="muted small">${esc(e.loc || '')}${e.data ? ' · prevista ' + esc(e.data) : ''}</div>
             <div class="muted small">${e.qtd > 1 ? e.qtd + ' GMG · ' : ''}${pot ? pot + ' kVA' : ''}</div>
@@ -658,8 +660,9 @@ async function abrirVistoria(id, opts = {}) {
   };
 
   app().innerHTML = `
-    <div class="row between sticky-top">
-      <button class="btn ghost" data-act="voltar">← Voltar</button>
+    <div class="estbar sticky-top">
+      <button class="btn ghost estbar-voltar" data-act="voltar" aria-label="Voltar">←</button>
+      <div class="estbar-main"><div class="estbar-id" id="estbarId"></div><div class="estbar-sub" id="estbarSub"></div></div>
       <span class="badge ${v.status}">${{ rascunho: 'Rascunho', pendente: 'A enviar', enviada: 'Enviada' }[v.status]}</span>
     </div>
     ${v.status === 'enviada' ? `<p class="card small muted mt0">Somente visualização. Registrada em ${fmtData(v.finalizadoEm)}${v.tecnicoRegistro ? ' por ' + esc(v.tecnicoRegistro) : ''}.${S.podeReabrir ? ' Para alterar, toque em "Reabrir para edição": ao reenviar, a mesma linha da planilha será atualizada.' : ''}</p>` : ''}
@@ -783,7 +786,15 @@ function renderConf() {
     }).join('')}`;
 }
 
+function atualizarEstBar() {
+  const a = $('#estbarId'), b = $('#estbarSub'); if (!a || !S.v) return;
+  const e = S.estMap.get(S.v.estacao);
+  a.textContent = S.v.estacao || 'Nova vistoria';
+  b.textContent = S.v.estacao ? [e?.loc || e?.nome || '', `GMG ${S.v.gmgNum}`].filter(Boolean).join(' · ') : 'Escolha a estação abaixo';
+}
+
 function atualizarEstInfo() {
+  atualizarEstBar();
   const el = $('#estinfo'); if (!el || !S.v) return;
   const id = S.v.estacao;
   if (!id) { el.innerHTML = '<span class="muted">Digite ou escolha a estação.</span>'; return; }

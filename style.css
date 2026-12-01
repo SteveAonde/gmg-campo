@@ -104,3 +104,53 @@ details.sec > summary > span:first-child { flex: 1; }
 .gps-manual { width: 100%; }
 .gps-manual label { margin: 6px 0; }
 .gps-manual input { background: var(--card); }
+
+/* ================= Estilo v1.10: campos mais visíveis e estação em destaque ================= */
+:root { --campo-bg: #ffffff; --campo-borda: #8796a8; --campo-txt: #0b1620; --foco: #0b5cab; --destaque: #0b5cab; --destaque-bg: #e3eefa; --card: #ffffff; --bg: #e9eef3; }
+@media (prefers-color-scheme: dark) {
+  :root { --campo-bg: #0b1218; --campo-borda: #5d7287; --campo-txt: #f2f6f9; --foco: #6fb3f5; --destaque: #8cc4ff; --destaque-bg: #12283d; --card: #1a232c; --bg: #0f151b; }
+}
+
+/* Barra fixa com a estação */
+.estbar { display: flex; align-items: center; gap: 10px; margin: 0 -16px 10px; padding: 8px 16px; background: var(--destaque-bg); border-bottom: 2px solid var(--destaque); }
+.estbar-voltar { min-height: 44px; min-width: 44px; padding: 0; font-size: 22px; border-color: var(--campo-borda); background: var(--card); }
+.estbar-main { flex: 1; min-width: 0; }
+.estbar-id { font-size: 22px; font-weight: 800; letter-spacing: .01em; color: var(--destaque); line-height: 1.15; overflow-wrap: anywhere; }
+.estbar-sub { font-size: 14px; color: var(--txt); opacity: .85; }
+
+/* Rótulos e campos */
+.gmg-body label, label { font-size: 15px; font-weight: 700; color: var(--txt); }
+input, select, textarea { background: var(--campo-bg); color: var(--campo-txt); border: 2px solid var(--campo-borda); font-size: 17px; font-weight: 600; min-height: 50px; }
+input::placeholder, textarea::placeholder { color: var(--muted); font-weight: 400; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--foco); box-shadow: 0 0 0 4px color-mix(in srgb, var(--foco) 28%, transparent); }
+input:disabled, select:disabled, textarea:disabled { opacity: 1; background: transparent; border-style: dashed; color: var(--txt); }
+#estacao { font-size: 22px; font-weight: 800; letter-spacing: .03em; color: var(--destaque); }
+
+/* Cartões e títulos de seção */
+.card { border-width: 1px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.card h2, details.sec > summary { color: var(--destaque); }
+
+/* Conferência */
+.ci { border: 2px solid var(--line); background: var(--card); padding: 12px 14px; }
+.ci.atual { border-color: var(--foco); background: var(--destaque-bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--foco) 20%, transparent); }
+.ci.feito { background: var(--bg); }
+.ci.espera { opacity: .7; }
+.ci-lab { font-size: 16px; }
+.ci-base { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; font-size: 14px; color: var(--muted); }
+.ci-base b { font-size: 19px; color: var(--txt); background: var(--campo-bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; }
+.ci .btn.small { min-height: 44px; font-size: 15px; }
+
+/* GPS */
+.gps { border: 1px solid var(--line); }
+.gps strong { font-size: 17px; }
+
+/* Lista "Minhas estações" */
+.item.est { border-left: 6px solid var(--line); position: relative; }
+.item.est.afazer { border-left-color: var(--destaque); }
+.item.est.rascunho { border-left-color: var(--rasc); }
+.item.est.pendente { border-left-color: var(--pend); }
+.item.est.enviada { border-left-color: var(--env); opacity: .8; }
+.item.est strong { font-size: 18px; letter-spacing: .01em; }
+.item.est.proxima { border-color: var(--destaque); border-left-width: 8px; background: var(--destaque-bg); box-shadow: 0 0 0 2px color-mix(in srgb, var(--destaque) 25%, transparent); padding-top: 26px; }
+.tag-proxima { position: absolute; top: 6px; left: 12px; font-size: 12px; font-weight: 800; color: var(--destaque); }
+.estbar.sticky-top { top: calc(48px + env(safe-area-inset-top)); }
