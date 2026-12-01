@@ -154,3 +154,27 @@ input:disabled, select:disabled, textarea:disabled { opacity: 1; background: tra
 .item.est.proxima { border-color: var(--destaque); border-left-width: 8px; background: var(--destaque-bg); box-shadow: 0 0 0 2px color-mix(in srgb, var(--destaque) 25%, transparent); padding-top: 26px; }
 .tag-proxima { position: absolute; top: 6px; left: 12px; font-size: 12px; font-weight: 800; color: var(--destaque); }
 .estbar.sticky-top { top: calc(48px + env(safe-area-inset-top)); }
+
+/* ================= Painel de andamento (v1.11) ================= */
+/* escala ordinal de um tom (validada): claro = em andamento, escuro = concluída; no modo escuro a ordem inverte */
+:root { --seq1: #84b9f3; --seq2: #338ced; --seq3: #1757ac; --trilho: #e3e8ee; }
+@media (prefers-color-scheme: dark) { :root { --seq1: #1b64be; --seq2: #519ced; --seq3: #9dc8f7; --trilho: #2a3540; } }
+.painel { padding: 16px; }
+.painel-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 10px; }
+.painel-num { font-size: 44px; font-weight: 800; line-height: 1; color: var(--txt); font-variant-numeric: tabular-nums; }
+.painel-lab { font-size: 15px; color: var(--muted); margin-top: 4px; }
+.painel-pct { text-align: right; white-space: nowrap; }
+.painel-pct b { display: block; font-size: 22px; color: var(--txt); }
+.painel-pct span { font-size: 13px; color: var(--muted); }
+.barra { display: flex; gap: 2px; height: 18px; border-radius: 6px; background: var(--trilho); overflow: hidden; }
+.barra.fina { height: 8px; border-radius: 4px; margin-top: 6px; }
+.seg { display: block; height: 100%; min-width: 4px; }
+.seg:last-child { border-radius: 0 4px 4px 0; }
+.seg1, .sw.seg1 { background: var(--seq1); } .seg2, .sw.seg2 { background: var(--seq2); } .seg3, .sw.seg3 { background: var(--seq3); }
+.sw.seg0 { background: var(--trilho); border: 1px solid var(--campo-borda); }
+.legenda { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 14px; color: var(--muted); }
+.legenda li { display: flex; align-items: center; gap: 8px; }
+.legenda b { color: var(--txt); margin-left: auto; font-variant-numeric: tabular-nums; }
+.sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.equipe { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); }
+.equipe b { color: var(--txt); }

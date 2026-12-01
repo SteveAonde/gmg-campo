@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.10.0';
+const VERSAO = '1.11.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -542,6 +542,37 @@ function renderSenha(erro) {
   };
 }
 
+// Painel: quantas estações restam (técnico) e o andamento da equipe.
+// Situações em ordem (a fazer → em andamento → a enviar → concluída) = escala de um só tom.
+function painel(minhas, statusEst) {
+  const ETAPAS = [
+    { k: 'enviada', l: 'Concluídas', c: 'seg3' },
+    { k: 'pendente', l: 'A enviar', c: 'seg2' },
+    { k: 'rascunho', l: 'Em andamento', c: 'seg1' },
+    { k: '', l: 'A fazer', c: 'seg0' },
+  ];
+  const contar = (lista) => { const n = { enviada: 0, pendente: 0, rascunho: 0, '': 0 }; for (const e of lista) n[statusEst(e)[0] || '']++; return n; };
+  const barra = (n, tot, fina) => `<div class="barra ${fina ? 'fina' : ''}" role="img" aria-label="${ETAPAS.map((x) => `${x.l}: ${n[x.k]}`).join(', ')}">${
+    ETAPAS.filter((x) => x.k && n[x.k]).map((x) => `<span class="seg ${x.c}" style="width:${(n[x.k] / tot) * 100}%" title="${x.l}: ${n[x.k]}"></span>`).join('')}</div>`;
+  const pct = (a, b) => { if (!b || !a) return 0; const p = Math.round((a / b) * 100); return p === 0 ? '<1' : p; };
+  let html = '';
+  if (minhas.length) {
+    const n = contar(minhas), tot = minhas.length, restam = tot - n.enviada;
+    html += `<div class="painel-top">
+        <div><div class="painel-num">${restam}</div>
+          <div class="painel-lab">${restam === 1 ? 'estação resta' : 'estações restam'} de ${tot} designadas a você</div></div>
+        <div class="painel-pct"><b>${pct(n.enviada, tot)}%</b><span>concluído</span></div></div>
+      ${barra(n, tot)}
+      <ul class="legenda">${ETAPAS.map((x) => `<li><i class="sw ${x.c}"></i>${x.l} <b>${n[x.k]}</b></li>`).join('')}</ul>`;
+  }
+  if (S.estacoes.length && listaCompleta()) {
+    const n = contar(S.estacoes), tot = S.estacoes.length;
+    html += `<div class="equipe"><div class="row between small"><span>Equipe · todas as estações</span>
+      <span><b>${n.enviada}</b> de ${tot} concluídas (${pct(n.enviada, tot)}%)</span></div>${barra(n, tot, true)}</div>`;
+  }
+  return html ? `<section class="card painel">${html}</section>` : '';
+}
+
 async function renderHome() {
   if (!S.user) return renderLogin();
   S.view = 'home'; S.v = null; GPS.stop();
@@ -604,7 +635,10 @@ async function renderHome() {
       ? `<section class="card small"><b>Minhas estações</b><p class="aviso">A lista deste aparelho está desatualizada. Com internet, toque em "Atualizar lista" abaixo.</p></section>`
       : `<section class="card small"><b>Minhas estações</b><p class="muted">Nenhuma estação designada à matrícula ${esc(S.user.matricula)} na planilha. Use "Nova vistoria" e digite o código da estação.</p></section>`;
 
+  const painelHTML = painel(minhas, statusEst);
+
   app().innerHTML = `
+    ${painelHTML}
     <section class="card sync ${pend.length ? 'has-pend' : ''}">
       <div class="row between">
         <div>
