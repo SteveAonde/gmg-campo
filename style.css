@@ -178,3 +178,6 @@ input:disabled, select:disabled, textarea:disabled { opacity: 1; background: tra
 .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .equipe { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); }
 .equipe b { color: var(--txt); }
+.coord { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.coord input { margin-top: 0; flex: 1; }
+.coord .sinal { min-width: 52px; min-height: 50px; font-size: 22px; font-weight: 800; }

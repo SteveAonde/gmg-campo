@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.12.0';
+const VERSAO = '1.12.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -266,7 +266,7 @@ const GPS = {
 
 // ------------------------------------------------------------------ Coordenadas digitadas
 function lerCoordenadas(latTxt, lonTxt) {
-  let a = String(latTxt || '').trim(), b = String(lonTxt || '').trim();
+  let a = String(latTxt || '').trim().replace(/[\u2212\u2013\u2014]/g, '-'), b = String(lonTxt || '').trim().replace(/[\u2212\u2013\u2014]/g, '-');
   // "-21.7878, -46.5613" colado num campo só (formato do Google Maps)
   const par = /^(-?\d+(?:[.,]\d+)?)\s*[,;\s]\s*(-?\d+(?:[.,]\d+)?)$/.exec(a.replace(/\s+/g, ' '));
   if (par && !b) { a = par[1]; b = par[2]; }
@@ -679,7 +679,7 @@ async function abrirVistoria(id, opts = {}) {
   migrarSituacao(v);
   S.view = 'form'; S.v = v; S.podeReabrir = !!opts.podeReabrir; S.gpsManual = false;
   const ro = v.status !== 'rascunho';
-  if (!ro) GPS.start();
+  if (!ro && !v.gps?.manual) GPS.start();   // coordenada manual: GPS do aparelho fica desligado
 
   const campo = (c) => {
     const val = v.dados[c.k] ?? '';
@@ -866,9 +866,11 @@ function atualizarGpsBox() {
     : '<span class="aviso">📍 Posição da vistoria ainda não registrada</span>';
   if (!ro && S.gpsManual) {
     html += `<div class="gps-manual">
-      <label>Latitude<input id="gpsLat" inputmode="decimal" placeholder="-21.787800" value="${g?.manual ? g.lat.toFixed(6) : ''}"></label>
-      <label>Longitude<input id="gpsLon" inputmode="decimal" placeholder="-46.561300" value="${g?.manual ? g.lon.toFixed(6) : ''}"></label>
-      <p class="muted small">Graus decimais. Pode colar os dois juntos no campo Latitude, como no Google Maps: <i>-21.7878, -46.5613</i></p>
+      <label>Latitude<span class="coord"><input id="gpsLat" type="text" inputmode="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="-21.787800" value="${g?.manual ? g.lat.toFixed(6) : ''}">
+        <button type="button" class="btn small sinal" data-act="sinal" data-alvo="gpsLat" aria-label="Trocar sinal">±</button></span></label>
+      <label>Longitude<span class="coord"><input id="gpsLon" type="text" inputmode="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="-46.561300" value="${g?.manual ? g.lon.toFixed(6) : ''}">
+        <button type="button" class="btn small sinal" data-act="sinal" data-alvo="gpsLon" aria-label="Trocar sinal">±</button></span></label>
+      <p class="muted small">Graus decimais. Use o botão <b>±</b> para o sinal de menos. Pode colar os dois juntos no campo Latitude, como no Google Maps: <i>-21.7878, -46.5613</i></p>
       <div class="row gap"><button class="btn small ghost" data-act="gpsman-cancel">Cancelar</button>
       <button class="btn small primary" data-act="gpsman-ok">✓ Usar estas coordenadas</button></div></div>`;
   } else if (!ro && g?.manual) {
@@ -1059,8 +1061,13 @@ document.addEventListener('click', async (ev) => {
         await DB.put('vistorias', { ...S.v, atualizadoEm: agoraISO() });
         if (window.__versaoNova) return location.reload();
         return renderHome();
-      case 'gpsman': S.gpsManual = true; atualizarGpsBox(); $('#gpsLat')?.focus(); return;
-      case 'gpsman-cancel': S.gpsManual = false; atualizarGpsBox(); return;
+      case 'gpsman': S.gpsManual = true; GPS.stop(); atualizarGpsBox(); $('#gpsLat')?.focus(); return;
+      case 'sinal': {
+        const el = document.getElementById(b.dataset.alvo); if (!el) return;
+        const t = el.value.trim(); el.value = t.startsWith('-') ? t.slice(1) : '-' + t; el.focus();
+        return;
+      }
+      case 'gpsman-cancel': S.gpsManual = false; if (!S.v.gps?.manual) GPS.start(); atualizarGpsBox(); return;
       case 'gpsman-ok': {
         const c = lerCoordenadas($('#gpsLat').value, $('#gpsLon').value);
         if (c.erro) { toast(c.erro, 5000); return; }
@@ -1071,7 +1078,8 @@ document.addEventListener('click', async (ev) => {
         return;
       }
       case 'gpsauto':
-        S.v.gps = GPS.last ? { ...GPS.last, em: agoraISO() } : null;
+        GPS.start();
+        S.v.gps = GPS.fresh() ? { ...GPS.fresh(), em: agoraISO() } : null;
         salvarVistoria(); atualizarGpsBox(); atualizarEstInfo();
         return;
       case 'gpsfix':
@@ -1195,6 +1203,7 @@ async function verFotoLocalEnviada(f) {
 
 GPS.listeners.add(() => {
   if (S.view !== 'form' || !S.v || S.v.status !== 'rascunho') return;
+  if (S.gpsManual || S.v.gps?.manual) return;   // digitando ou usando coordenada manual: não mexe na tela
   // Guarda a melhor posição obtida enquanto a vistoria está aberta
   const p = GPS.last;
   if (p && !S.v.gps?.manual && (!S.v.gps || p.acc < S.v.gps.acc)) { S.v.gps = { ...p, em: agoraISO() }; salvarVistoria(); }
