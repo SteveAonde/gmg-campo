@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.8.0';
+const VERSAO = '1.8.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -816,7 +816,7 @@ async function renderFotos() {
   fotos.sort((a, b) => a.capturadaEm.localeCompare(b.capturadaEm));
   el.innerHTML = CFG.FOTOS.map((cat) => {
     const fs = fotos.filter((f) => f.categoria === cat.k);
-    const fsv = (S.v.fotosServidor || []).filter((f) => f.k === cat.k);
+    const fsv = (S.v.fotosServidor || []).filter((f) => f.k === cat.k && !fotos.some((l) => l.id === f.id));   // a mesma foto guardada no aparelho aparece uma vez só
     const ob = fotoObrigatoria(cat, S.v);
     const tot = fs.length + fsv.length;
     return `<div class="fotocat ${ob ? 'obrig' : ''} ${ob && !tot ? 'falta' : ''}">
