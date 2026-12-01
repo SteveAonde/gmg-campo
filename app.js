@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.7.0';
+const VERSAO = '1.8.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -65,6 +65,13 @@ function vistoriaDoServidor(r) {
     tecnicoRegistro: L['Técnico nome'] || '',
     fotosServidor: (r.fotos || []).map((f) => ({ ...f, k: catDeRotulo(f.categoria) })),
   };
+}
+
+function quemQuando(e, n, lv = []) {
+  const f = (e?.feitos || []).find((x) => Number(x.n) === Number(n));
+  if (f) return `por ${f.tec || 'técnico não informado'}${f.em ? ' em ' + String(f.em).slice(0, 16) : ''}`;
+  const l = lv.filter((v) => v.status === 'enviada' && Number(v.gmgNum) === Number(n))[0];
+  return l ? `neste aparelho em ${fmtData(l.finalizadoEm)}` : '';
 }
 
 // Abre a vistoria já registrada de uma estação concluída (só visualização, com opção de reabrir)
@@ -738,6 +745,9 @@ function atualizarEstInfo() {
   el.innerHTML = `<span class="ok">✓</span> ${esc(e.nome || e.loc || '')}${e.nome && e.loc ? ' – ' + esc(e.loc) : ''}${d}
     ${e.end ? `<div class="muted">${esc(e.end)}</div>` : ''}
     <div class="muted">${q > 1 ? `<b>Esta estação tem ${q} GMG</b> – faça uma vistoria para cada. ` : ''}${e.data ? 'Prevista: ' + esc(e.data) : ''}</div>
+    ${S.v.status === 'rascunho' && (e.feitos || []).some((f) => Number(f.n) === Number(S.v.gmgNum))
+      ? `<div class="aviso-box">⚠ O GMG ${S.v.gmgNum} desta estação já foi vistoriado ${esc(quemQuando(e, S.v.gmgNum))}.
+         <button class="btn small" data-act="verconcluida" data-est="${esc(e.id)}" data-n="${S.v.gmgNum}">Visualizar</button></div>` : ''}
     ${b ? `<div class="muted">Base do GMG ${S.v.gmgNum}: ${esc(b.potencia || '?')} kVA · motor ${esc(b.mot_fab || '?')}. Confira os dados abaixo.</div>`
         : (e.gmgs && e.gmgs.length ? `<div class="aviso">Sem dados na base para o GMG ${S.v.gmgNum}.</div>` : '')}`;
 }
@@ -770,6 +780,35 @@ function atualizarContadores() {
   }
 }
 
+// Miniaturas das fotos que estão no Drive (cache da sessão)
+const MINIS = new Map();
+let carregandoMinis = null;
+async function carregarMinis(v) {
+  if (!navigator.onLine || !(v.fotosServidor || []).some((f) => !MINIS.has(f.id)) || carregandoMinis === v.id) return;
+  carregandoMinis = v.id;
+  try {
+    const j = await api('fotos', { vistoriaId: v.id }, 120000);
+    for (const f of j.fotos || []) MINIS.set(f.id, f.img);
+  } catch (e) { toast('Não foi possível carregar as fotos: ' + e.message, 5000); }
+  finally { carregandoMinis = null; }
+  if (S.v && S.v.id === v.id) renderFotos();
+}
+
+async function verFotoServidor(id) {
+  const f = (S.v?.fotosServidor || []).find((x) => x.id === id) || {};
+  const ov = document.createElement('div');
+  ov.className = 'overlay';
+  ov.dataset.act = 'fecharfoto';
+  ov.innerHTML = `<img src="${MINIS.get(id) || ''}" alt="">
+    <div class="ov-info">${esc(f.categoria || '')}${f.em ? ' · ' + esc(String(f.em).slice(0, 16)) : ''} · <span class="carregando">carregando em tamanho real…</span></div>`;
+  raizUI().appendChild(ov);
+  try {
+    const j = await api('fotoVer', { id }, 120000);
+    ov.querySelector('img').src = j.img;
+    ov.querySelector('.carregando')?.remove();
+  } catch (e) { const c = ov.querySelector('.carregando'); if (c) c.textContent = 'sem internet: mostrando a miniatura'; }
+}
+
 async function renderFotos() {
   const el = $('#fotos'); if (!el || !S.v) return;
   const ro = S.v.status !== 'rascunho';
@@ -783,8 +822,10 @@ async function renderFotos() {
     return `<div class="fotocat ${ob ? 'obrig' : ''} ${ob && !tot ? 'falta' : ''}">
       <div class="row between"><span>${esc(rotuloFoto(cat, S.v))}${ob ? ' <b class="req">*</b>' : ''}</span><span class="muted small">${tot || ''}</span></div>
       ${tot ? `<div class="thumbs">${fsv.map((f) => `
-        <figure class="th"><div class="th-drive">☁<br>Foto enviada</div>
-          <figcaption>já enviada</figcaption></figure>`).join('')}${fs.map((f) => `
+        <figure class="th">${MINIS.get(f.id)
+          ? `<img src="${MINIS.get(f.id)}" alt="" data-act="versrv" data-id="${esc(f.id)}">`
+          : `<div class="th-drive" data-mini="${esc(f.id)}">${navigator.onLine ? 'Carregando…' : 'Foto enviada<br>(sem internet)'}</div>`}
+          <figcaption>${esc(String(f.em || '').slice(0, 16))}</figcaption></figure>`).join('')}${fs.map((f) => `
         <figure class="th">
           <img src="${f.thumb}" alt="" data-act="verfoto" data-id="${f.id}">
           <figcaption>${f.enviada ? '☁ enviada' : (f.pos ? '📍' : '⚠ sem GPS')}</figcaption>
@@ -795,6 +836,7 @@ async function renderFotos() {
         <button class="btn small ghost" data-act="gal" data-cat="${cat.k}">🖼 Galeria</button></div>`}
     </div>`;
   }).join('');
+  if ((S.v.fotosServidor || []).length) carregarMinis(S.v);
 }
 
 const salvarVistoria = debounce(async () => {
@@ -852,7 +894,13 @@ document.addEventListener('click', async (ev) => {
         const feitos = new Set([...lv.filter((v) => v.status !== 'rascunho').map((v) => Number(v.gmgNum)), ...(e?.feitos || []).map((f) => Number(f.n))]);
         let n = 1;
         while (feitos.has(n) && n < (e?.qtd || 1)) n++;
-        if (feitos.has(n)) return abrirConcluida(id, 1);
+        if (feitos.has(n)) {
+          const quem = (e?.qtd || 1) > 1
+            ? [...Array(e.qtd)].map((_, i) => `GMG ${i + 1}: ${quemQuando(e, i + 1, lv) || 'não vistoriado'}`).join('\n')
+            : `Vistoriada ${quemQuando(e, 1, lv)}.`;
+          if (!await dialogo(`${id} já foi vistoriada.\n\n${quem}\n\nDeseja visualizar a vistoria?`, { ok: 'Visualizar', cancelar: 'Cancelar' })) return;
+          return abrirConcluida(id, 1);
+        }
         return novaVistoria(id, n);
       }
       case 'conf-ok': case 'conf-corr': case 'conf-ni': case 'conf-alt': case 'conf-salvar': {
@@ -876,6 +924,12 @@ document.addEventListener('click', async (ev) => {
         return;
       }
       case 'abrir': return abrirVistoria(b.dataset.id);
+      case 'verconcluida': {
+        const e = S.estMap.get(b.dataset.est);
+        if (S.v && S.v.status === 'rascunho' && Object.keys(S.v.conf || {}).length === 0 && !(await DB.byIndex('fotos', 'vistoriaId', S.v.id)).length) await DB.del('vistorias', S.v.id);
+        return abrirConcluida(b.dataset.est, Number(b.dataset.n) || 1);
+      }
+      case 'versrv': return verFotoServidor(b.dataset.id);
       case 'sync': return sincronizar(true);
       case 'estacoes': await baixarEstacoes(false); return renderHome();
       case 'sair': {
@@ -983,14 +1037,23 @@ $('#galeria').addEventListener('change', aoEscolherFotos);
 async function verFoto(id) {
   const f = await DB.get('fotos', id);
   if (!f) return;
+  if (!f.blob && f.enviada && navigator.onLine) return verFotoLocalEnviada(f);
   const src = f.blob ? URL.createObjectURL(f.blob) : f.thumb;
   const ov = document.createElement('div');
   ov.className = 'overlay';
   ov.dataset.act = 'fecharfoto';
   ov.innerHTML = `<img src="${src}" alt="">
     <div class="ov-info">${esc(CAT_LABEL[f.categoria])} · ${fmtData(f.capturadaEm)}${f.pos ? ` · ${f.pos.lat.toFixed(6)}, ${f.pos.lon.toFixed(6)} (±${f.pos.acc} m)` : ' · sem GPS'}
-    ${f.url ? ` · <a href="${esc(f.url)}" target="_blank" rel="noopener">abrir no Drive</a>` : ''}</div>`;
+</div>`;
   raizUI().appendChild(ov);
+}
+async function verFotoLocalEnviada(f) {
+  MINIS.set(f.id, MINIS.get(f.id) || f.thumb);
+  S.v.fotosServidor = S.v.fotosServidor || [];
+  const fake = { id: f.id, categoria: rotuloCat(f.categoria, S.v), em: fmtData(f.capturadaEm) };
+  const antes = S.v.fotosServidor; S.v.fotosServidor = [...antes, fake];
+  await verFotoServidor(f.id);
+  S.v.fotosServidor = antes;
 }
 
 GPS.listeners.add(() => {
