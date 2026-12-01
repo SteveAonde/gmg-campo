@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.11.0';
+const VERSAO = '1.12.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -676,6 +676,7 @@ async function novaVistoria(estacao = '', gmgNum = 1) {
 async function abrirVistoria(id, opts = {}) {
   const v = await DB.get('vistorias', id);
   if (!v) return renderHome();
+  migrarSituacao(v);
   S.view = 'form'; S.v = v; S.podeReabrir = !!opts.podeReabrir; S.gpsManual = false;
   const ro = v.status !== 'rascunho';
   if (!ro) GPS.start();
@@ -961,7 +962,10 @@ const salvarVistoria = debounce(async () => {
 
 // GMG ausente = técnico informou que o GMG foi removido ou só restou a carcaça
 const SIT_OPS = CFG.SECOES.flatMap((s) => s.campos).find((c) => c.k === 'gmg_situacao')?.op || [];
-function gmgAusente(v) { const x = v.dados.gmg_situacao; return !!x && x !== SIT_OPS[0]; }
+// Valores antigos de "GMG no local" (antes da v1.12) convertidos para as opções atuais
+const SIT_ANTIGA = { 'Sim, GMG presente': 'Sim', 'Não – GMG removido (só o local)': 'Não (retirado Oi)', 'Só a carcaça / sucata': 'Não (furtado/vandalizado)' };
+function migrarSituacao(v) { const x = v?.dados?.gmg_situacao; if (x && SIT_ANTIGA[x]) v.dados.gmg_situacao = SIT_ANTIGA[x]; return v; }
+function gmgAusente(v) { const x = v.dados.gmg_situacao; return !!x && !/^Sim/.test(x); }
 function fotoObrigatoria(cat, v) {
   return !!cat.req && !(cat.soPresente && gmgAusente(v));
 }
