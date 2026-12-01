@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.8.0';
+const VERSAO = '1.9.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -275,6 +275,17 @@ function carregarImagem(file) {
   });
 }
 
+// Miniatura enviada junto com a foto, usada na visualização (≈20–30 KB)
+const MINI_PX = 480;
+function reduzir(fonte, max) {
+  const w0 = fonte.naturalWidth || fonte.width, h0 = fonte.naturalHeight || fonte.height;
+  const k = Math.min(1, max / Math.max(w0, h0));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w0 * k); c.height = Math.round(h0 * k);
+  c.getContext('2d').drawImage(fonte, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.7);
+}
+
 async function processarFoto(file, ctx) {
   const { img, url } = await carregarImagem(file);
   let w = img.naturalWidth, h = img.naturalHeight;
@@ -309,7 +320,7 @@ async function processarFoto(file, ctx) {
   const ts = 260 / Math.max(w, h);
   tc.width = Math.round(w * ts); tc.height = Math.round(h * ts);
   tc.getContext('2d').drawImage(c, 0, 0, tc.width, tc.height);
-  return { blob, thumb: tc.toDataURL('image/jpeg', 0.7), w, h };
+  return { blob, thumb: tc.toDataURL('image/jpeg', 0.7), mini: reduzir(c, MINI_PX), w, h };
 }
 
 function blobParaBase64(blob) {
@@ -376,7 +387,7 @@ async function sincronizar(manual) {
             foto: {
               id: f.id, vistoriaId: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
               categoria: rotuloCat(f.categoria, v), capturadaEm: f.capturadaEm,
-              pos: f.pos, base64: b64,
+              pos: f.pos, base64: b64, mini: f.mini ? String(f.mini).split(',')[1] : '',
             },
           }, 180000);
           f.enviada = true; f.url = r.url; f.blob = null; f.enviadaEm = agoraISO();
@@ -788,10 +799,24 @@ async function carregarMinis(v) {
   carregandoMinis = v.id;
   try {
     const j = await api('fotos', { vistoriaId: v.id }, 120000);
-    for (const f of j.fotos || []) MINIS.set(f.id, f.img);
+    const antigas = [];
+    for (const f of j.fotos || []) { MINIS.set(f.id, f.img); if (f.semMini) antigas.push(f); }
+    if (antigas.length) completarMinis(antigas);
   } catch (e) { toast('Não foi possível carregar as fotos: ' + e.message, 5000); }
   finally { carregandoMinis = null; }
   if (S.v && S.v.id === v.id) renderFotos();
+}
+
+// Fotos antigas sem miniatura: reduz no aparelho e devolve ao servidor (das próximas vezes já vêm pequenas)
+async function completarMinis(lista) {
+  for (const f of lista) {
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = f.img; });
+      const mini = reduzir(img, MINI_PX);
+      MINIS.set(f.id, mini);
+      await api('mini', { id: f.id, base64: mini.split(',')[1] });
+    } catch (e) { console.warn('mini', e); }
+  }
 }
 
 async function verFotoServidor(id) {
@@ -1024,7 +1049,7 @@ async function aoEscolherFotos(ev) {
       await DB.put('fotos', {
         id: uid(), vistoriaId: S.v.id, categoria: cat, capturadaEm: data,
         pos: pos ? { lat: pos.lat, lon: pos.lon, acc: pos.acc, alt: pos.alt } : null,
-        blob: r.blob, thumb: r.thumb, w: r.w, h: r.h, tamanho: r.blob.size, enviada: false,
+        blob: r.blob, thumb: r.thumb, mini: r.mini, w: r.w, h: r.h, tamanho: r.blob.size, enviada: false,
       });
       if (!S.v.gps && pos) { S.v.gps = { ...pos, em: data }; salvarVistoria(); atualizarGpsBox(); }
     } catch (e) { toast('Erro na foto: ' + e.message, 5000); }
