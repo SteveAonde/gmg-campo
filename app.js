@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.8.1';
+const VERSAO = '1.9.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -60,7 +60,7 @@ function vistoriaDoServidor(r) {
   return {
     id: r.id, status: 'enviada', origem: 'planilha', estacao: est, gmgNum: n,
     criadoEm: isoDeBR(L['Criado em']), finalizadoEm: isoDeBR(L['Finalizado em']), atualizadoEm: isoDeBR(L['Finalizado em']),
-    enviadaEm: isoDeBR(L['Recebido em']), gps: lat != null && lon != null ? { lat, lon, acc: numBR(L['Precisão GPS (m)']) || 0 } : null,
+    enviadaEm: isoDeBR(L['Recebido em']), gps: lat != null && lon != null ? { lat, lon, acc: numBR(L['Precisão GPS (m)']) || 0, manual: L['Origem das coordenadas'] === 'Informada manualmente' } : null,
     dados, conf, edit: {}, confChave: est + '#' + n, enviadoDados: true, pastaUrl: L['Pasta de fotos'] || '',
     tecnicoRegistro: L['Técnico nome'] || '',
     fotosServidor: (r.fotos || []).map((f) => ({ ...f, k: catDeRotulo(f.categoria) })),
@@ -264,6 +264,63 @@ const GPS = {
   fresh(maxMs = 120000) { return this.last && Date.now() - this.last.ts < maxMs ? this.last : null; },
 };
 
+// ------------------------------------------------------------------ Coordenadas digitadas
+function lerCoordenadas(latTxt, lonTxt) {
+  let a = String(latTxt || '').trim(), b = String(lonTxt || '').trim();
+  // "-21.7878, -46.5613" colado num campo só (formato do Google Maps)
+  const par = /^(-?\d+(?:[.,]\d+)?)\s*[,;\s]\s*(-?\d+(?:[.,]\d+)?)$/.exec(a.replace(/\s+/g, ' '));
+  if (par && !b) { a = par[1]; b = par[2]; }
+  else if (/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(a)) { [a, b] = a.split(/,\s*/); }
+  const n = (x) => Number(String(x).replace(',', '.'));
+  const lat = n(a), lon = n(b);
+  if (!a || !b || isNaN(lat) || isNaN(lon)) return { erro: 'Informe latitude e longitude em graus decimais, ex.: -21.7878 e -46.5613.' };
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return { erro: 'Coordenadas fora do intervalo válido.' };
+  let aviso = '';
+  if (lat < -34 || lat > 6 || lon < -75 || lon > -28) aviso = 'Essas coordenadas ficam fora do Brasil. Confira se a latitude e a longitude não estão trocadas ou sem o sinal de menos.';
+  return { lat: +lat.toFixed(7), lon: +lon.toFixed(7), aviso };
+}
+
+// Localização e data gravadas pela câmera na foto (EXIF), quando existirem
+async function lerExif(file) {
+  try {
+    const buf = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+    if (buf.getUint16(0) !== 0xFFD8) return {};
+    let o = 2;
+    while (o + 4 < buf.byteLength) {
+      const marca = buf.getUint16(o), tam = buf.getUint16(o + 2);
+      if (marca === 0xFFE1 && buf.getUint32(o + 4) === 0x45786966) return lerTiff(buf, o + 10);
+      if ((marca & 0xFF00) !== 0xFF00) break;
+      o += 2 + tam;
+    }
+  } catch (e) { /* sem EXIF */ }
+  return {};
+}
+function lerTiff(d, t) {
+  const le = d.getUint16(t) === 0x4949;
+  const u16 = (p) => d.getUint16(p, le), u32 = (p) => d.getUint32(p, le);
+  const ifd = (p) => { const n = u16(t + p), tags = {}; for (let i = 0; i < n; i++) { const e = t + p + 2 + i * 12; tags[u16(e)] = { tipo: u16(e + 2), qtd: u32(e + 4), val: e + 8 }; } return tags; };
+  const ascii = (tg) => { const off = tg.qtd > 4 ? t + u32(tg.val) : tg.val; let s = ''; for (let i = 0; i < tg.qtd - 1; i++) s += String.fromCharCode(d.getUint8(off + i)); return s; };
+  const rac3 = (tg) => { const off = t + u32(tg.val); const r = (i) => u32(off + i * 8) / (u32(off + i * 8 + 4) || 1); return r(0) + r(1) / 60 + r(2) / 3600; };
+  const out = {};
+  const i0 = ifd(u32(t + 4));
+  if (i0[0x8769]) {
+    const ex = ifd(u32(i0[0x8769].val));
+    const dt = ex[0x9003] && ascii(ex[0x9003]);
+    const m = dt && /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(dt);
+    if (m) out.data = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).toISOString();
+  }
+  if (i0[0x8825]) {
+    const g = ifd(u32(i0[0x8825].val));
+    if (g[2] && g[4]) {
+      let lat = rac3(g[2]), lon = rac3(g[4]);
+      if (g[1] && ascii(g[1]) === 'S') lat = -lat;
+      if (g[3] && ascii(g[3]) === 'W') lon = -lon;
+      if (lat || lon) out.pos = { lat: +lat.toFixed(7), lon: +lon.toFixed(7), acc: null, origem: 'foto' };
+    }
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ Fotos
 function carregarImagem(file) {
   return new Promise((res, rej) => {
@@ -290,7 +347,7 @@ async function processarFoto(file, ctx) {
   const p = ctx.pos;
   const linhas = [
     `${ctx.estacao}  ·  GMG ${ctx.gmgNum}  ·  ${ctx.categoria}`,
-    p ? `Lat ${p.lat.toFixed(6)}  Lon ${p.lon.toFixed(6)}  (±${p.acc} m)` : 'GPS indisponível no momento da foto',
+    p ? `Lat ${p.lat.toFixed(6)}  Lon ${p.lon.toFixed(6)}  ${p.origem === 'manual' ? '(informada manualmente)' : p.origem === 'foto' ? '(GPS da foto)' : `(±${p.acc} m)`}` : 'GPS indisponível no momento da foto',
     `${new Date(ctx.data).toLocaleString('pt-BR')}  ·  ${ctx.tecnico}`,
   ];
   const fs = Math.max(14, Math.round(Math.min(w, h) / 34));
@@ -343,6 +400,7 @@ function montarPayloadVistoria(v) {
   const corr = correcoes(v);
   conf.push({ k: 'conf_corr', l: 'Correções', v: gmgAusente(v) ? 'Não se aplica (GMG ausente)' : corr.length ? corr.join(' | ') : 'Nenhuma' });
   campos.unshift(...conf);
+  campos.push({ k: 'gps_origem', l: 'Origem das coordenadas', v: v.gps ? (v.gps.manual ? 'Informada manualmente' : 'GPS do aparelho') : '' });
   return {
     id: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
     criadoEm: v.criadoEm, finalizadoEm: v.finalizadoEm,
@@ -582,7 +640,7 @@ async function novaVistoria(estacao = '', gmgNum = 1) {
 async function abrirVistoria(id, opts = {}) {
   const v = await DB.get('vistorias', id);
   if (!v) return renderHome();
-  S.view = 'form'; S.v = v; S.podeReabrir = !!opts.podeReabrir;
+  S.view = 'form'; S.v = v; S.podeReabrir = !!opts.podeReabrir; S.gpsManual = false;
   const ro = v.status !== 'rascunho';
   if (!ro) GPS.start();
 
@@ -758,13 +816,24 @@ function atualizarGpsBox() {
   const g = v.gps;
   const atual = GPS.last;
   let html = g
-    ? `📍 <strong>${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}</strong> <span class="muted">(±${g.acc} m)</span>`
+    ? `📍 <strong>${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}</strong> <span class="muted">${g.manual ? '(informada manualmente)' : `(±${g.acc} m)`}</span>`
     : '<span class="aviso">📍 Posição da vistoria ainda não registrada</span>';
-  if (!ro) {
+  if (!ro && S.gpsManual) {
+    html += `<div class="gps-manual">
+      <label>Latitude<input id="gpsLat" inputmode="decimal" placeholder="-21.787800" value="${g?.manual ? g.lat.toFixed(6) : ''}"></label>
+      <label>Longitude<input id="gpsLon" inputmode="decimal" placeholder="-46.561300" value="${g?.manual ? g.lon.toFixed(6) : ''}"></label>
+      <p class="muted small">Graus decimais. Pode colar os dois juntos no campo Latitude, como no Google Maps: <i>-21.7878, -46.5613</i></p>
+      <div class="row gap"><button class="btn small ghost" data-act="gpsman-cancel">Cancelar</button>
+      <button class="btn small primary" data-act="gpsman-ok">✓ Usar estas coordenadas</button></div></div>`;
+  } else if (!ro && g?.manual) {
+    html += `<div class="row gap"><button class="btn small" data-act="gpsman">✎ Alterar coordenadas</button>
+      <button class="btn small ghost" data-act="gpsauto">📡 Voltar ao GPS do aparelho</button></div>`;
+  } else if (!ro) {
     if (GPS.erro && !atual) html += `<div class="erro small">${esc(GPS.erro)}</div>`;
     else if (!atual) html += '<div class="muted small">Buscando sinal GPS… (funciona sem internet; melhor ao ar livre)</div>';
     else html += `<div class="muted small">Sinal atual: ±${atual.acc} m</div>`;
-    html += `<button class="btn small" data-act="gpsfix" ${atual ? '' : 'disabled'}>Usar posição atual</button>`;
+    html += `<div class="row gap"><button class="btn small" data-act="gpsfix" ${atual ? '' : 'disabled'}>Usar posição atual</button>
+      <button class="btn small ghost" data-act="gpsman">✎ Informar manualmente</button></div>`;
   }
   el.innerHTML = html;
 }
@@ -941,6 +1010,21 @@ document.addEventListener('click', async (ev) => {
         await DB.put('vistorias', { ...S.v, atualizadoEm: agoraISO() });
         if (window.__versaoNova) return location.reload();
         return renderHome();
+      case 'gpsman': S.gpsManual = true; atualizarGpsBox(); $('#gpsLat')?.focus(); return;
+      case 'gpsman-cancel': S.gpsManual = false; atualizarGpsBox(); return;
+      case 'gpsman-ok': {
+        const c = lerCoordenadas($('#gpsLat').value, $('#gpsLon').value);
+        if (c.erro) { toast(c.erro, 5000); return; }
+        if (c.aviso && !await dialogo(c.aviso + '\n\nUsar mesmo assim?', { ok: 'Usar', cancelar: 'Corrigir' })) return;
+        S.v.gps = { lat: c.lat, lon: c.lon, acc: null, manual: true, em: agoraISO() };
+        S.gpsManual = false; salvarVistoria(); atualizarGpsBox(); atualizarEstInfo();
+        toast('Coordenadas registradas.');
+        return;
+      }
+      case 'gpsauto':
+        S.v.gps = GPS.last ? { ...GPS.last, em: agoraISO() } : null;
+        salvarVistoria(); atualizarGpsBox(); atualizarEstInfo();
+        return;
       case 'gpsfix':
         if (GPS.last) { S.v.gps = { ...GPS.last, em: agoraISO() }; salvarVistoria(); atualizarGpsBox(); atualizarEstInfo(); toast('Posição registrada.'); }
         return;
@@ -1018,15 +1102,19 @@ async function aoEscolherFotos(ev) {
   toast(files.length > 1 ? `Processando ${files.length} fotos…` : 'Processando foto…', 2000);
   for (const file of files) {
     try {
-      const pos = GPS.fresh();
-      const data = agoraISO();
+      // Câmera: GPS do aparelho. Galeria: localização gravada na foto, se houver.
+      // Coordenada da vistoria informada manualmente: vale para as fotos sem localização própria.
+      const exif = ev.target.id === 'galeria' ? await lerExif(file) : {};
+      const vm = S.v.gps?.manual ? { lat: S.v.gps.lat, lon: S.v.gps.lon, acc: null, origem: 'manual' } : null;
+      const pos = exif.pos || vm || GPS.fresh();
+      const data = exif.data || agoraISO();
       const r = await processarFoto(file, { estacao: S.v.estacao, gmgNum: S.v.gmgNum, categoria: rotuloCat(cat, S.v), pos, data, tecnico: S.user.nome });
       await DB.put('fotos', {
         id: uid(), vistoriaId: S.v.id, categoria: cat, capturadaEm: data,
-        pos: pos ? { lat: pos.lat, lon: pos.lon, acc: pos.acc, alt: pos.alt } : null,
+        pos: pos ? { lat: pos.lat, lon: pos.lon, acc: pos.acc ?? null, alt: pos.alt ?? null, origem: pos.origem || 'gps' } : null,
         blob: r.blob, thumb: r.thumb, w: r.w, h: r.h, tamanho: r.blob.size, enviada: false,
       });
-      if (!S.v.gps && pos) { S.v.gps = { ...pos, em: data }; salvarVistoria(); atualizarGpsBox(); }
+      if (!S.v.gps && pos && pos.origem !== 'foto') { S.v.gps = { ...pos, em: data }; salvarVistoria(); atualizarGpsBox(); }
     } catch (e) { toast('Erro na foto: ' + e.message, 5000); }
   }
   renderFotos();
@@ -1043,7 +1131,7 @@ async function verFoto(id) {
   ov.className = 'overlay';
   ov.dataset.act = 'fecharfoto';
   ov.innerHTML = `<img src="${src}" alt="">
-    <div class="ov-info">${esc(CAT_LABEL[f.categoria])} · ${fmtData(f.capturadaEm)}${f.pos ? ` · ${f.pos.lat.toFixed(6)}, ${f.pos.lon.toFixed(6)} (±${f.pos.acc} m)` : ' · sem GPS'}
+    <div class="ov-info">${esc(CAT_LABEL[f.categoria])} · ${fmtData(f.capturadaEm)}${f.pos ? ` · ${f.pos.lat.toFixed(6)}, ${f.pos.lon.toFixed(6)} ${f.pos.origem === 'manual' ? '(informada)' : f.pos.origem === 'foto' ? '(GPS da foto)' : `(±${f.pos.acc} m)`}` : ' · sem GPS'}
 </div>`;
   raizUI().appendChild(ov);
 }
@@ -1060,7 +1148,7 @@ GPS.listeners.add(() => {
   if (S.view !== 'form' || !S.v || S.v.status !== 'rascunho') return;
   // Guarda a melhor posição obtida enquanto a vistoria está aberta
   const p = GPS.last;
-  if (p && (!S.v.gps || p.acc < S.v.gps.acc)) { S.v.gps = { ...p, em: agoraISO() }; salvarVistoria(); }
+  if (p && !S.v.gps?.manual && (!S.v.gps || p.acc < S.v.gps.acc)) { S.v.gps = { ...p, em: agoraISO() }; salvarVistoria(); }
   atualizarGpsBox(); atualizarEstInfo();
 });
 
