@@ -181,3 +181,21 @@ input:disabled, select:disabled, textarea:disabled { opacity: 1; background: tra
 .coord { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 .coord input { margin-top: 0; flex: 1; }
 .coord .sinal { min-width: 52px; min-height: 50px; font-size: 22px; font-weight: 800; }
+
+/* ================= v1.13: título das coordenadas e painel da equipe ================= */
+.campo-titulo { font-size: 15px; font-weight: 700; margin: 12px 0 0; color: var(--txt); }
+.campo-titulo + .gps { margin-top: 6px; }
+.painel-titulo { font-size: 17px; font-weight: 800; color: var(--destaque); margin-bottom: 6px; }
+.pizza-wrap { display: flex; align-items: center; gap: 18px; }
+.pizza { width: 140px; height: 140px; flex: none; }
+.fatia-resto { fill: none; stroke: var(--trilho); stroke-width: 24; }
+.fatia-feita { fill: none; stroke: var(--seq3); stroke-width: 24; }
+.pizza-pct { text-anchor: middle; font-size: 26px; font-weight: 800; fill: var(--txt); }
+.pizza-sub { text-anchor: middle; font-size: 13px; fill: var(--muted); }
+.legenda-pizza { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; display: grid; gap: 10px; font-size: 15px; color: var(--muted); }
+.legenda-pizza li { display: flex; align-items: center; gap: 8px; }
+.legenda-pizza b { margin-left: auto; color: var(--txt); font-size: 18px; font-variant-numeric: tabular-nums; }
+.legenda-pizza .total { border-top: 1px solid var(--line); padding-top: 8px; }
+.minhas-resumo { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--destaque-bg); font-size: 15px; color: var(--txt); }
+.minhas-resumo > span:first-child { font-weight: 700; }
+.minhas-resumo b { font-size: 18px; }

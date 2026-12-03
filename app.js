@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.12.1';
+const VERSAO = '1.13.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -545,32 +545,35 @@ function renderSenha(erro) {
 // Painel: quantas estações restam (técnico) e o andamento da equipe.
 // Situações em ordem (a fazer → em andamento → a enviar → concluída) = escala de um só tom.
 function painel(minhas, statusEst) {
-  const ETAPAS = [
-    { k: 'enviada', l: 'Concluídas', c: 'seg3' },
-    { k: 'pendente', l: 'A enviar', c: 'seg2' },
-    { k: 'rascunho', l: 'Em andamento', c: 'seg1' },
-    { k: '', l: 'A fazer', c: 'seg0' },
-  ];
-  const contar = (lista) => { const n = { enviada: 0, pendente: 0, rascunho: 0, '': 0 }; for (const e of lista) n[statusEst(e)[0] || '']++; return n; };
-  const barra = (n, tot, fina) => `<div class="barra ${fina ? 'fina' : ''}" role="img" aria-label="${ETAPAS.map((x) => `${x.l}: ${n[x.k]}`).join(', ')}">${
-    ETAPAS.filter((x) => x.k && n[x.k]).map((x) => `<span class="seg ${x.c}" style="width:${(n[x.k] / tot) * 100}%" title="${x.l}: ${n[x.k]}"></span>`).join('')}</div>`;
+  if (!S.estacoes.length || !listaCompleta()) return '';
   const pct = (a, b) => { if (!b || !a) return 0; const p = Math.round((a / b) * 100); return p === 0 ? '<1' : p; };
-  let html = '';
+  // Equipe: estações concluídas (planilha + enviadas deste aparelho) × restantes
+  const tot = S.estacoes.length;
+  const feitas = S.estacoes.filter((e) => statusEst(e)[0] === 'enviada').length;
+  const restam = tot - feitas;
+  // Pizza em anel (SVG): fatia escura = concluídas, trilho = restantes
+  const R = 52, C = 2 * Math.PI * R, frac = tot ? feitas / tot : 0;
+  const arco = feitas ? Math.max(frac * C - 2, 3) : 0;           // 2px de separação entre as fatias
+  const pizza = `<svg class="pizza" viewBox="0 0 140 140" role="img" aria-label="Equipe: ${feitas} de ${tot} estações concluídas">
+      <circle cx="70" cy="70" r="${R}" class="fatia-resto"><title>Faltam: ${restam}</title></circle>
+      ${arco ? `<circle cx="70" cy="70" r="${R}" class="fatia-feita" stroke-dasharray="${arco} ${C}" transform="rotate(-90 70 70)"><title>Concluídas: ${feitas}</title></circle>` : ''}
+      <text x="70" y="68" class="pizza-pct">${pct(feitas, tot)}%</text>
+      <text x="70" y="88" class="pizza-sub">concluído</text>
+    </svg>`;
+  let html = `<div class="painel-titulo">Vistorias da equipe</div>
+    <div class="pizza-wrap">${pizza}
+      <ul class="legenda-pizza">
+        <li><i class="sw seg3"></i>Concluídas <b>${feitas}</b></li>
+        <li><i class="sw seg0"></i>Faltam <b>${restam}</b></li>
+        <li class="total">Total <b>${tot}</b></li>
+      </ul></div>`;
+  // Minhas demandas: só os números
   if (minhas.length) {
-    const n = contar(minhas), tot = minhas.length, restam = tot - n.enviada;
-    html += `<div class="painel-top">
-        <div><div class="painel-num">${restam}</div>
-          <div class="painel-lab">${restam === 1 ? 'estação resta' : 'estações restam'} de ${tot} designadas a você</div></div>
-        <div class="painel-pct"><b>${pct(n.enviada, tot)}%</b><span>concluído</span></div></div>
-      ${barra(n, tot)}
-      <ul class="legenda">${ETAPAS.map((x) => `<li><i class="sw ${x.c}"></i>${x.l} <b>${n[x.k]}</b></li>`).join('')}</ul>`;
+    const minhasFeitas = minhas.filter((e) => statusEst(e)[0] === 'enviada').length;
+    html += `<div class="minhas-resumo"><span>Minhas estações</span>
+      <span><b>${minhasFeitas}</b> ${minhasFeitas === 1 ? 'feita' : 'feitas'} · <b>${minhas.length - minhasFeitas}</b> ${minhas.length - minhasFeitas === 1 ? 'falta' : 'faltam'} <span class="muted">(de ${minhas.length})</span></span></div>`;
   }
-  if (S.estacoes.length && listaCompleta()) {
-    const n = contar(S.estacoes), tot = S.estacoes.length;
-    html += `<div class="equipe"><div class="row between small"><span>Equipe · todas as estações</span>
-      <span><b>${n.enviada}</b> de ${tot} concluídas (${pct(n.enviada, tot)}%)</span></div>${barra(n, tot, true)}</div>`;
-  }
-  return html ? `<section class="card painel">${html}</section>` : '';
+  return `<section class="card painel">${html}</section>`;
 }
 
 async function renderHome() {
@@ -712,6 +715,7 @@ async function abrirVistoria(id, opts = {}) {
         <select id="gmgNum" ${ro ? 'disabled' : ''}>${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n == v.gmgNum ? 'selected' : ''}>${n}</option>`).join('')}</select>
       </label>
       ${CFG.SECOES.filter((s) => s.topo).map((s) => s.campos.map(campo).join('')).join('')}
+      <div class="campo campo-titulo">Coordenadas da estação <b class="req">*</b></div>
       <div id="gpsbox" class="gps"></div>
     </section>
     <section class="card" id="conf"></section>
@@ -990,7 +994,7 @@ function validar(v, fotos) {
     if (c.t === 'number' && val !== undefined && val !== '' && isNaN(Number(String(val).replace(',', '.')))) faltas.push(`${s.titulo}: ${c.l} deve ser número`);
   }
   const avisos = [];
-  if (!v.gps) avisos.push('Posição GPS da vistoria não registrada');
+  if (!v.gps) faltas.push('Coordenadas da estação (GPS ou informadas manualmente)');
   for (const cat of CFG.FOTOS) if (fotoObrigatoria(cat, v) && !fotos.some((f) => f.categoria === cat.k) && !(v.fotosServidor || []).some((f) => f.k === cat.k)) faltas.push('Foto: ' + rotuloFoto(cat, v));
   return { faltas, avisos };
 }
