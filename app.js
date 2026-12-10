@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.13.0';
+const VERSAO = '1.14.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -433,7 +433,7 @@ async function sincronizar(manual) {
           const r = await api('foto', {
             foto: {
               id: f.id, vistoriaId: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
-              categoria: rotuloCat(f.categoria, v), capturadaEm: f.capturadaEm,
+              categoria: rotuloCat(f.categoria, v), grupo: grupoPasta(f.categoria), capturadaEm: f.capturadaEm,
               pos: f.pos, base64: b64,
             },
           }, 180000);
@@ -726,7 +726,7 @@ async function abrirVistoria(id, opts = {}) {
       </details>`).join('')}
     <section class="card">
       <h2 class="mt0">Fotos</h2>
-      <p class="muted small">Tire as fotos do GMG, da placa de identificação e, se ainda existirem, da USCA e do tanque. Se não houver mais GMG, fotografe o local onde ficava ou a carcaça que sobrou. Use "Outras" para o que for relevante. Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
+      <p class="muted small">As fotos ficam separadas em duas pastas no Drive: <b>GMG</b> e <b>Outros equipamentos</b>. Se não houver mais GMG, fotografe o local onde ficava ou a carcaça que sobrou. Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
       <div id="fotos"></div>
     </section>
     <div class="acoes">
@@ -744,6 +744,7 @@ async function abrirVistoria(id, opts = {}) {
   atualizarContadores();
   renderConf();
   renderFotos();
+  atualizarBloqueio();
 }
 
 // Valores distintos da coluna na planilha GMG_BASE (sem repetir grafias, mais frequentes primeiro)
@@ -930,12 +931,31 @@ async function verFotoServidor(id) {
   } catch (e) { const c = ov.querySelector('.carregando'); if (c) c.textContent = 'sem internet: mostrando a miniatura'; }
 }
 
+const estacaoEscolhida = () => !!S.v && CFG.PADRAO_ESTACAO.test(S.v.estacao || '');
+function grupoPasta(catK) {
+  const c = CFG.FOTOS.find((x) => x.k === catK);
+  return (CFG.GRUPOS_FOTO.find((g) => g.k === (c?.grupo || 'gmg')) || CFG.GRUPOS_FOTO[0]).pasta;
+}
+// Observações e fotos só liberam depois de escolher a estação
+function atualizarBloqueio() {
+  if (!S.v || S.v.status !== 'rascunho') return;
+  const ok = estacaoEscolhida();
+  for (const sec of CFG.SECOES.filter((x) => !x.topo)) for (const c of sec.campos) {
+    const el = document.querySelector(`[data-k="${c.k}"]`);
+    if (el) { el.disabled = !ok; el.placeholder = ok ? '' : 'Escolha a estação para liberar'; }
+  }
+}
+
 async function renderFotos() {
   const el = $('#fotos'); if (!el || !S.v) return;
   const ro = S.v.status !== 'rascunho';
   const fotos = await DB.byIndex('fotos', 'vistoriaId', S.v.id);
   fotos.sort((a, b) => a.capturadaEm.localeCompare(b.capturadaEm));
-  el.innerHTML = CFG.FOTOS.map((cat) => {
+  if (!ro && !estacaoEscolhida()) {
+    el.innerHTML = '<p class="bloqueado">🔒 Escolha a estação para liberar as fotos.</p>';
+    return;
+  }
+  const blocoCat = (cat) => {
     const fs = fotos.filter((f) => f.categoria === cat.k);
     const fsv = (S.v.fotosServidor || []).filter((f) => f.k === cat.k && !fotos.some((l) => l.id === f.id));   // a mesma foto guardada no aparelho aparece uma vez só
     const ob = fotoObrigatoria(cat, S.v);
@@ -956,6 +976,13 @@ async function renderFotos() {
         <button class="btn small" data-act="cam" data-cat="${cat.k}">📷 Câmera</button>
         <button class="btn small ghost" data-act="gal" data-cat="${cat.k}">🖼 Galeria</button></div>`}
     </div>`;
+  };
+  el.innerHTML = CFG.GRUPOS_FOTO.map((g) => {
+    const cats = CFG.FOTOS.filter((c) => (c.grupo || 'gmg') === g.k);
+    return `<div class="grupo-foto">
+      <h3 class="grupo-titulo">${esc(g.l)}</h3>
+      ${ro ? '' : `<p class="grupo-dica">${esc(g.dica)}</p>`}
+      ${cats.map(blocoCat).join('')}</div>`;
   }).join('');
   if ((S.v.fotosServidor || []).length) carregarMinis(S.v);
 }
@@ -1136,7 +1163,9 @@ document.addEventListener('input', (ev) => {
     const pos = t.selectionStart;
     t.value = t.value.toUpperCase().replace(/\s+/g, '').replace(/_/g, '-');
     try { t.setSelectionRange(pos, pos); } catch { /* alguns tipos não suportam */ }
+    const antes = estacaoEscolhida();
     S.v.estacao = t.value; atualizarEstInfo(); renderConf();
+    if (antes !== estacaoEscolhida()) { atualizarBloqueio(); renderFotos(); }
   } else if (t.id === 'gmgNum') { S.v.gmgNum = Number(t.value); atualizarEstInfo(); renderConf(); }
   else if (t.dataset.k) { S.v.dados[t.dataset.k] = t.value.trim() === '' ? '' : t.value; atualizarContadores(); if (t.dataset.k === 'gmg_situacao') { renderConf(); renderFotos(); } }
   else if (t.dataset.ck) {

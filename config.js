@@ -48,14 +48,24 @@ window.APP_CONFIG = {
     { id: 'obs', titulo: 'Observações', campos: [{ k: 'observacoes', l: 'Observações gerais', t: 'textarea' }] },
   ],
 
+  // Grupos de fotos: cada grupo vira uma subpasta dentro de UF/UF-LOC-EST no Drive
+  GRUPOS_FOTO: [
+    { k: 'gmg', l: 'GMG', pasta: 'GMG',
+      dica: 'São importantes as fotos do GMG geral, da placa de identificação, da placa do motor, do tanque, da USCA e outras.' },
+    { k: 'outros', l: 'Outros equipamentos', pasta: 'Outros equipamentos',
+      dica: 'Fotos de outros equipamentos que ainda precisam ser retirados: bastidores, baterias, fontes, cabeação, esteiramento, área externa, torres etc.' },
+  ],
+
   // Categorias de foto (cada uma aceita várias fotos; nenhuma é obrigatória).
-  // lSem = texto usado quando não há mais GMG no local
+  // grupo = grupo/pasta da foto · lSem = texto quando não há mais GMG no local
   // alias = nomes antigos da categoria (para reconhecer fotos já enviadas)
   FOTOS: [
-    { k: 'visao_geral', l: 'GMG – visão geral', lSem: 'Local onde ficava o GMG / carcaça que sobrou' },
-    { k: 'placa_gmg', l: 'Placa de identificação do GMG' },
-    { k: 'usca', l: 'USCA – painel completo (se ainda existir)', alias: ['USCA (painel completo)'] },
-    { k: 'tanque', l: 'Tanque de combustível (se ainda existir)', alias: ['Tanque de combustível'] },
-    { k: 'outras', l: 'Outras (fotos relevantes: avarias, vazamentos, placas etc.)' },
+    { k: 'visao_geral', grupo: 'gmg', l: 'GMG – visão geral', lSem: 'Local onde ficava o GMG / carcaça que sobrou' },
+    { k: 'placa_gmg', grupo: 'gmg', l: 'Placa de identificação do GMG' },
+    { k: 'placa_motor', grupo: 'gmg', l: 'Placa do motor' },
+    { k: 'tanque', grupo: 'gmg', l: 'Tanque de combustível (se ainda existir)', alias: ['Tanque de combustível'] },
+    { k: 'usca', grupo: 'gmg', l: 'USCA – painel completo (se ainda existir)', alias: ['USCA (painel completo)'] },
+    { k: 'outras', grupo: 'gmg', l: 'Outras do GMG', alias: ['Outras (fotos relevantes: avarias, vazamentos, placas etc.)'] },
+    { k: 'outros_equip', grupo: 'outros', l: 'Outros equipamentos a retirar' },
   ],
 };
