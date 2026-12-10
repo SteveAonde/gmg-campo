@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.15.0';
+const VERSAO = '1.15.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -793,8 +793,8 @@ function renderConf() {
   v.edit ||= {};
   const proximo = ro ? null : CFG.CONFERIR.find((it) => !v.conf[it.k] || v.edit[it.k]);
   el.innerHTML = `
-    <div class="row between"><h2 class="mt0">Conferência com a planilha</h2><span class="muted small">${feitos}/${CFG.CONFERIR.length}</span></div>
-    <p class="muted small mt0">${temBase ? 'Para cada item, confirme o valor da planilha ou corrija conforme a placa/equipamento.' : `<span class="aviso">${semBase}</span>`}</p>
+    <div class="row between"><h2 class="mt0">Conferência com a planilha <b class="req">*</b></h2><span class="small ${feitos < CFG.CONFERIR.length && !ro ? 'conf-faltam' : 'muted'}">${feitos < CFG.CONFERIR.length && !ro ? `${CFG.CONFERIR.length - feitos} ${CFG.CONFERIR.length - feitos === 1 ? 'falta' : 'faltam'}` : `${feitos}/${CFG.CONFERIR.length}`}</span></div>
+    <p class="muted small mt0">${ro ? '' : '<b class="obrig-txt">Todos os itens são obrigatórios.</b> '}${temBase ? 'Para cada item, confirme o valor da planilha, corrija conforme a placa/equipamento ou marque "Não identificado".' : `<span class="aviso">${semBase}</span>`}</p>
     ${CFG.CONFERIR.map((it) => {
       const bv = itemBase(it, v);
       const st = situacao(it, v);
@@ -824,7 +824,7 @@ function renderConf() {
           ${ro ? '' : `<button class="btn small ghost" data-act="conf-alt" data-k="${it.k}">Alterar</button>`}</div>`;
       }
       return `<div class="ci ${v.conf[it.k] && !v.edit[it.k] ? 'feito' : ''} ${proximo === it ? 'atual' : ''} ${!ro && !v.conf[it.k] && proximo !== it ? 'espera' : ''}">
-        <div class="ci-lab">${esc(it.l)}</div>
+        <div class="ci-lab">${esc(it.l)} <b class="req">*</b></div>
         <div class="ci-base">Planilha: ${bv ? `<b>${esc(bv)}</b>` : '<span class="muted">sem informação</span>'}</div>
         ${corpo}</div>`;
     }).join('')}`;

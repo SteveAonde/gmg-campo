@@ -216,3 +216,5 @@ input:disabled, select:disabled, textarea:disabled { opacity: 1; background: tra
 .af-quem { font-size: 21px; font-weight: 800; color: var(--txt); margin: 2px 0 4px; overflow-wrap: anywhere; }
 .af-botoes { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 .af-botoes .btn { width: 100%; }
+.conf-faltam { font-weight: 800; color: var(--warn); white-space: nowrap; }
+.obrig-txt { color: var(--txt); }
