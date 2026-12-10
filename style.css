@@ -207,3 +207,12 @@ input:disabled, select:disabled, textarea:disabled { opacity: 1; background: tra
 .grupo-dica { margin: 0 0 8px; padding: 10px 12px; border-radius: 10px; background: var(--destaque-bg); font-size: 14px; color: var(--txt); }
 .bloqueado { margin: 6px 0; padding: 14px; border: 2px dashed var(--line); border-radius: 10px; text-align: center; color: var(--muted); font-weight: 600; }
 .dica-estacao { margin: 10px 0 2px; padding: 12px; border: 2px dashed var(--line); border-radius: 10px; text-align: center; color: var(--muted); font-weight: 600; }
+
+/* ================= v1.15: alerta de estação já vistoriada ================= */
+.alerta-feita { margin-top: 12px; padding: 16px; border-radius: 12px; border: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 14%, var(--card)); text-align: center; }
+.af-titulo { font-size: 20px; font-weight: 800; color: var(--warn); margin-bottom: 8px; }
+.af-linha { font-size: 15px; color: var(--txt); }
+.af-linha b { font-size: 17px; }
+.af-quem { font-size: 21px; font-weight: 800; color: var(--txt); margin: 2px 0 4px; overflow-wrap: anywhere; }
+.af-botoes { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.af-botoes .btn { width: 100%; }

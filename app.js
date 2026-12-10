@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.14.1';
+const VERSAO = '1.15.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -712,6 +712,7 @@ async function abrirVistoria(id, opts = {}) {
       <datalist id="lista-est">${ro ? '' : S.estacoes.map((e) => `<option value="${esc(e.id)}">${esc(e.nome || e.loc || '')}</option>`).join('')}</datalist>
       <div id="estinfo" class="small"></div>
       <p class="dica-estacao" id="dicaEstacao" hidden>Escolha a estação para continuar a vistoria.</p>
+      <div id="alertaFeita" hidden></div>
       <div class="dep-est">
       <label class="campo">Nº do GMG na estação
         <select id="gmgNum" ${ro ? 'disabled' : ''}>${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n == v.gmgNum ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -857,10 +858,7 @@ function atualizarEstInfo() {
   el.innerHTML = `<span class="ok">✓</span> ${esc(e.nome || e.loc || '')}${e.nome && e.loc ? ' – ' + esc(e.loc) : ''}${d}
     ${e.end ? `<div class="muted">${esc(e.end)}</div>` : ''}
     <div class="muted">${q > 1 ? `<b>Esta estação tem ${q} GMG</b> – faça uma vistoria para cada. ` : ''}${e.data ? 'Prevista: ' + esc(e.data) : ''}</div>
-    ${S.v.status === 'rascunho' && (e.feitos || []).some((f) => Number(f.n) === Number(S.v.gmgNum))
-      ? `<div class="aviso-box">⚠ O GMG ${S.v.gmgNum} desta estação já foi vistoriado ${esc(quemQuando(e, S.v.gmgNum))}.
-         <button class="btn small" data-act="verconcluida" data-est="${esc(e.id)}" data-n="${S.v.gmgNum}">Visualizar</button></div>` : ''}
-    ${b ? `<div class="muted">Base do GMG ${S.v.gmgNum}: ${esc(b.potencia || '?')} kVA · motor ${esc(b.mot_fab || '?')}. Confira os dados abaixo.</div>`
+    ${b && !registroExistente() ? `<div class="muted">Base do GMG ${S.v.gmgNum}: ${esc(b.potencia || '?')} kVA · motor ${esc(b.mot_fab || '?')}. Confira os dados abaixo.</div>`
         : (e.gmgs && e.gmgs.length ? `<div class="aviso">Sem dados na base para o GMG ${S.v.gmgNum}.</div>` : '')}`;
 }
 
@@ -940,12 +938,41 @@ function grupoPasta(catK) {
   return (CFG.GRUPOS_FOTO.find((g) => g.k === (c?.grupo || 'gmg')) || CFG.GRUPOS_FOTO[0]).pasta;
 }
 // Observações e fotos só liberam depois de escolher a estação
+// Vistoria já registrada na planilha para a estação/GMG escolhidos (e não confirmada como nova)
+function registroExistente() {
+  if (!S.v || S.v.status !== 'rascunho' || S.v.novaConfirmada || S.v.reaberta || !estacaoEscolhida()) return null;   // reaberta = é a própria vistoria registrada
+  const e = S.estMap.get(S.v.estacao);
+  const f = (e?.feitos || []).find((x) => Number(x.n) === Number(S.v.gmgNum));
+  return f ? { e, f } : null;
+}
+
 function atualizarBloqueio() {
   if (!S.v || S.v.status !== 'rascunho') return;
-  const ok = estacaoEscolhida();
+  const reg = registroExistente();
+  const ok = estacaoEscolhida() && !reg;
   // Só a Estação aparece até ser escolhida; o resto da vistoria fica oculto
   document.querySelectorAll('.dep-est').forEach((el) => { el.hidden = !ok; });
-  const d = $('#dicaEstacao'); if (d) d.hidden = ok;
+  const d = $('#dicaEstacao'); if (d) d.hidden = estacaoEscolhida();
+  const al = $('#alertaFeita');
+  if (al) {
+    al.hidden = !reg;
+    if (reg) {
+      const { e, f } = reg;
+      const qtd = e.qtd || 1;
+      const feitosN = new Set((e.feitos || []).map((x) => Number(x.n)));
+      const pendenteN = [...Array(qtd)].map((_, i) => i + 1).find((n) => !feitosN.has(n));
+      al.innerHTML = `<div class="alerta-feita" role="alert">
+        <div class="af-titulo">⚠ Estação já vistoriada</div>
+        <div class="af-linha">${qtd > 1 ? `GMG ${f.n} vistoriado` : 'Vistoriado'} por</div>
+        <div class="af-quem">${esc(f.tec || 'técnico não informado')}</div>
+        ${f.em ? `<div class="af-linha">em <b>${esc(String(f.em).slice(0, 16))}</b></div>` : ''}
+        <div class="af-botoes">
+          <button class="btn primary big" data-act="verconcluida" data-est="${esc(e.id)}" data-n="${f.n}">👁 Visualizar vistoria</button>
+          ${pendenteN ? `<button class="btn big" data-act="trocargmg" data-n="${pendenteN}">Vistoriar GMG ${pendenteN}</button>` : ''}
+          <button class="btn ghost" data-act="nova-confirmada">Fazer nova vistoria</button>
+        </div></div>`;
+    }
+  }
   for (const sec of CFG.SECOES.filter((x) => !x.topo)) for (const c of sec.campos) {
     const el = document.querySelector(`[data-k="${c.k}"]`);
     if (el) { el.disabled = !ok; el.placeholder = ok ? '' : 'Escolha a estação para liberar'; }
@@ -1087,6 +1114,14 @@ document.addEventListener('click', async (ev) => {
         return abrirConcluida(b.dataset.est, Number(b.dataset.n) || 1);
       }
       case 'versrv': return verFotoServidor(b.dataset.id);
+      case 'nova-confirmada':
+        if (!await dialogo('Fazer uma nova vistoria desta estação? Ela será registrada em uma nova linha na planilha. Para corrigir a vistoria existente, use "Visualizar" e depois "Reabrir para edição".', { ok: 'Fazer nova vistoria', cancelar: 'Voltar' })) return;
+        S.v.novaConfirmada = true; salvarVistoria(); atualizarBloqueio(); atualizarEstInfo(); renderFotos();
+        return;
+      case 'trocargmg':
+        S.v.gmgNum = Number(b.dataset.n); $('#gmgNum').value = String(S.v.gmgNum);
+        salvarVistoria(); atualizarEstInfo(); renderConf(); atualizarBloqueio(); renderFotos();
+        return;
       case 'sync': return sincronizar(true);
       case 'estacoes': await baixarEstacoes(false); return renderHome();
       case 'sair': {
@@ -1142,7 +1177,7 @@ document.addEventListener('click', async (ev) => {
       case 'reabrir':
         if (S.syncing) { toast('Aguarde o envio em andamento terminar.'); return; }
         if (!await dialogo('Reabrir para edição? Ao finalizar de novo, os dados serão reenviados e a linha na planilha será atualizada.', { ok: 'Reabrir', cancelar: 'Cancelar' })) return;
-        S.v.status = 'rascunho'; S.v.enviadoDados = false; S.v.erroEnvio = null; S.v.atualizadoEm = agoraISO();
+        S.v.status = 'rascunho'; S.v.enviadoDados = false; S.v.erroEnvio = null; S.v.reaberta = true; S.v.atualizadoEm = agoraISO();
         await DB.put('vistorias', S.v);
         return abrirVistoria(S.v.id);
       case 'finalizar': {
@@ -1171,8 +1206,10 @@ document.addEventListener('input', (ev) => {
     try { t.setSelectionRange(pos, pos); } catch { /* alguns tipos não suportam */ }
     const antes = estacaoEscolhida();
     S.v.estacao = t.value; atualizarEstInfo(); renderConf();
-    if (antes !== estacaoEscolhida()) { atualizarBloqueio(); renderFotos(); }
-  } else if (t.id === 'gmgNum') { S.v.gmgNum = Number(t.value); atualizarEstInfo(); renderConf(); }
+    if (S.v.novaConfirmada && antes) S.v.novaConfirmada = false;   // trocou de estação: vale de novo o aviso
+    atualizarBloqueio(); atualizarEstInfo();
+    if (antes !== estacaoEscolhida()) renderFotos();
+  } else if (t.id === 'gmgNum') { S.v.gmgNum = Number(t.value); S.v.novaConfirmada = false; atualizarEstInfo(); renderConf(); atualizarBloqueio(); }
   else if (t.dataset.k) { S.v.dados[t.dataset.k] = t.value.trim() === '' ? '' : t.value; atualizarContadores(); if (t.dataset.k === 'gmg_situacao') { renderConf(); renderFotos(); } }
   else if (t.dataset.ck) {
     if (t.value === '__outro') {
@@ -1188,7 +1225,7 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && ev.target.dataset?.ck) { ev.preventDefault(); document.querySelector(`[data-act="conf-salvar"][data-k="${ev.target.dataset.ck}"]`)?.click(); }
 });
 document.addEventListener('change', (ev) => {
-  if (ev.target.id === 'gmgNum' && S.v) { S.v.gmgNum = Number(ev.target.value); salvarVistoria(); atualizarEstInfo(); renderConf(); }
+  if (ev.target.id === 'gmgNum' && S.v) { S.v.gmgNum = Number(ev.target.value); S.v.novaConfirmada = false; salvarVistoria(); atualizarEstInfo(); renderConf(); atualizarBloqueio(); }
 });
 
 async function aoEscolherFotos(ev) {
