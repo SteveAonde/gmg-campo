@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.14.0';
+const VERSAO = '1.14.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -711,20 +711,23 @@ async function abrirVistoria(id, opts = {}) {
       </label>
       <datalist id="lista-est">${ro ? '' : S.estacoes.map((e) => `<option value="${esc(e.id)}">${esc(e.nome || e.loc || '')}</option>`).join('')}</datalist>
       <div id="estinfo" class="small"></div>
+      <p class="dica-estacao" id="dicaEstacao" hidden>Escolha a estação para continuar a vistoria.</p>
+      <div class="dep-est">
       <label class="campo">Nº do GMG na estação
         <select id="gmgNum" ${ro ? 'disabled' : ''}>${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n == v.gmgNum ? 'selected' : ''}>${n}</option>`).join('')}</select>
       </label>
       ${CFG.SECOES.filter((s) => s.topo).map((s) => s.campos.map(campo).join('')).join('')}
       <div class="campo campo-titulo">Coordenadas da estação <b class="req">*</b></div>
       <div id="gpsbox" class="gps"></div>
+      </div>
     </section>
-    <section class="card" id="conf"></section>
+    <section class="card dep-est" id="conf"></section>
     ${CFG.SECOES.filter((s) => !s.topo).map((s, i) => `
-      <details class="card sec" open>
+      <details class="card sec dep-est" open>
         <summary><span>${esc(s.titulo)}</span><span class="muted small" data-cnt="${s.id}"></span></summary>
         <div class="grid">${s.campos.map(campo).join('')}</div>
       </details>`).join('')}
-    <section class="card">
+    <section class="card dep-est">
       <h2 class="mt0">Fotos</h2>
       <p class="muted small">As fotos ficam separadas em duas pastas no Drive: <b>GMG</b> e <b>Outros equipamentos</b>. Se não houver mais GMG, fotografe o local onde ficava ou a carcaça que sobrou. Cada foto recebe um carimbo com estação, coordenadas GPS, data/hora e técnico.</p>
       <div id="fotos"></div>
@@ -736,7 +739,7 @@ async function abrirVistoria(id, opts = {}) {
           : `<button class="btn primary" data-act="voltar">Voltar</button>`}`
       : `
         <button class="btn danger ghost" data-act="excluir">Excluir</button>
-        <button class="btn primary" data-act="finalizar">Finalizar ✓</button>`}
+        <button class="btn primary dep-est" data-act="finalizar">Finalizar ✓</button>`}
     </div>`;
 
   atualizarEstInfo();
@@ -940,6 +943,9 @@ function grupoPasta(catK) {
 function atualizarBloqueio() {
   if (!S.v || S.v.status !== 'rascunho') return;
   const ok = estacaoEscolhida();
+  // Só a Estação aparece até ser escolhida; o resto da vistoria fica oculto
+  document.querySelectorAll('.dep-est').forEach((el) => { el.hidden = !ok; });
+  const d = $('#dicaEstacao'); if (d) d.hidden = ok;
   for (const sec of CFG.SECOES.filter((x) => !x.topo)) for (const c of sec.campos) {
     const el = document.querySelector(`[data-k="${c.k}"]`);
     if (el) { el.disabled = !ok; el.placeholder = ok ? '' : 'Escolha a estação para liberar'; }
