@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.16.0';
+const VERSAO = '1.17.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -549,10 +549,13 @@ function painel(minhas, statusEst, vs) {
   if (!S.estacoes.length || !listaCompleta()) return '';
   const pct = (a, b) => { if (!b || !a) return 0; const p = Math.round((a / b) * 100); return p === 0 ? '<1' : p; };
   // GMG encontrado no local? (planilha ou vistoria enviada deste aparelho)
-  const comGmg = (e) => (e.feitos || []).some((f) => /^Sim/.test(f.sit || ''))
-    || vs.some((v) => v.estacao === e.id && v.status === 'enviada' && /^Sim/.test(v.dados?.gmg_situacao || ''));
+  const peloApp = (e) => statusEst(e)[0] === 'enviada';
+  const comGmg = (e) => peloApp(e)
+    ? (e.feitos || []).some((f) => /^Sim/.test(f.sit || '')) || vs.some((v) => v.estacao === e.id && v.status === 'enviada' && /^Sim/.test(v.dados?.gmg_situacao || ''))
+    : /^(SIM|PARCIAL)/i.test(e.ext?.sit || '');                      // vistoria informada no cronograma
   const tot = S.estacoes.length;
-  const feitasL = S.estacoes.filter((e) => statusEst(e)[0] === 'enviada');
+  const feitasL = S.estacoes.filter((e) => peloApp(e) || e.ext);
+  const nExt = feitasL.filter((e) => !peloApp(e)).length;
   const feitas = feitasL.length, com = feitasL.filter(comGmg).length, sem = feitas - com, faltam = tot - feitas;
   // Pizza em anel: com GMG · sem GMG · faltam (trilho)
   const R = 52, C = 2 * Math.PI * R;
@@ -577,7 +580,7 @@ function painel(minhas, statusEst, vs) {
         <li><i class="sw fatia-sem-sw"></i>Sem GMG <b>${sem}</b></li>
         <li><i class="sw seg0"></i>Faltam <b>${faltam}</b></li>
       </ul></div>
-    <p class="painel-nota">Sem GMG = retirado pela Oi ou furtado/vandalizado.</p>`;
+    <p class="painel-nota">Sem GMG = retirado pela Oi ou furtado/vandalizado.${nExt ? ` Inclui ${nExt} ${nExt === 1 ? 'vistoria informada' : 'vistorias informadas'} no cronograma (fora do app).` : ''}</p>`;
   if (minhas.length) {
     const mf = minhas.filter((e) => statusEst(e)[0] === 'enviada').length;
     html += `<div class="minhas-resumo"><span>Minhas estações</span>
