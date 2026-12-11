@@ -218,3 +218,24 @@ input:disabled, select:disabled, textarea:disabled { opacity: 1; background: tra
 .af-botoes .btn { width: 100%; }
 .conf-faltam { font-weight: 800; color: var(--warn); white-space: nowrap; }
 .obrig-txt { color: var(--txt); }
+
+/* ================= v1.16: indicadores da equipe e suporte ================= */
+.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 14px; }
+.kpi { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; }
+.kpi b { font-size: 28px; font-weight: 800; line-height: 1.1; color: var(--txt); font-variant-numeric: tabular-nums; }
+.kpi span { font-size: 13px; color: var(--muted); }
+.kpi.kpi-faltam { border-color: var(--destaque); background: var(--destaque-bg); }
+.kpi.kpi-faltam b { color: var(--destaque); }
+.fatia-com { fill: none; stroke: var(--seq3); stroke-width: 24; }
+.fatia-sem { fill: none; stroke: var(--seq1); stroke-width: 24; }
+.sw.fatia-com-sw { background: var(--seq3); } .sw.fatia-sem-sw { background: var(--seq1); }
+.painel-nota { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.suporte { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--txt); }
+.suporte-ico { font-size: 26px; }
+.suporte-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.suporte-txt b { font-size: 16px; }
+.suporte-txt span { font-size: 14px; color: var(--muted); }
+.suporte-btn { background: #1f8f4e; border-color: #1f8f4e; color: #fff; }
+.suporte-login { margin: 14px 0 0; text-align: center; font-size: 14px; }
+.suporte-login a { color: var(--pri); font-weight: 600; }
+.nowrap { white-space: nowrap; }

@@ -12,6 +12,10 @@ window.APP_CONFIG = {
   FOTO_MAX_PX: 1600,
   FOTO_QUALIDADE: 0.82,
 
+  // Suporte ao App (aparece na tela inicial e no login; o botão abre o WhatsApp)
+  SUPORTE: { nome: 'Zanetti', telefone: '(35) 98868-4072', whatsapp: '5535988684072',
+    mensagem: 'Olá Zanetti, preciso de suporte no App GMG Campo.' },
+
   // Alerta quando o GPS estiver a mais de X km da coordenada cadastrada da estação
   DISTANCIA_ALERTA_KM: 1,
 
