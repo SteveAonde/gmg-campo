@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.17.0';
+const VERSAO = '1.17.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -429,7 +429,7 @@ async function sincronizar(manual) {
         for (const f of fotos) {
           i++;
           setSyncMsg(`${v.estacao}: foto ${i}/${fotos.length}…`);
-          const b64 = await blobParaBase64(f.blob);
+          const b64 = await blobParaBase64(fotoBlob(f));
           const r = await api('foto', {
             foto: {
               id: f.id, vistoriaId: v.id, estacao: v.estacao, gmgNum: v.gmgNum,
@@ -437,7 +437,7 @@ async function sincronizar(manual) {
               pos: f.pos, base64: b64,
             },
           }, 180000);
-          f.enviada = true; f.url = r.url; f.blob = null; f.enviadaEm = agoraISO();
+          f.enviada = true; f.url = r.url; f.blob = null; f.dados = null; f.dataUrl = null; f.enviadaEm = agoraISO();
           await DB.put('fotos', f);
           okF++;
         }
@@ -1254,6 +1254,39 @@ document.addEventListener('change', (ev) => {
   if (ev.target.id === 'gmgNum' && S.v) { S.v.gmgNum = Number(ev.target.value); S.v.novaConfirmada = false; salvarVistoria(); atualizarEstInfo(); renderConf(); atualizarBloqueio(); }
 });
 
+// Safari/iPhone pode recusar gravar "Blob" no IndexedDB: guardamos a foto como dados brutos (ArrayBuffer)
+// e, se ainda assim falhar, como texto (data URL). fotoBlob() devolve a foto em qualquer dos formatos.
+function fotoBlob(f) {
+  if (!f) return null;
+  if (f.blob) return f.blob;
+  if (f.dados) return new Blob([f.dados], { type: f.tipo || 'image/jpeg' });
+  if (f.dataUrl) {
+    const [cab, b64] = String(f.dataUrl).split(',');
+    const bin = atob(b64), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new Blob([u8], { type: (/data:([^;]+)/.exec(cab) || [])[1] || 'image/jpeg' });
+  }
+  return null;
+}
+async function guardarFoto(reg, blob) {
+  try { return await DB.put('fotos', { ...reg, dados: await blob.arrayBuffer(), tipo: blob.type || 'image/jpeg' }); }
+  catch (e1) {
+    console.warn('foto como ArrayBuffer falhou, tentando como texto', e1);
+    const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+    return DB.put('fotos', { ...reg, dataUrl });
+  }
+}
+function explicarErroFoto(e, file) {
+  const heic = /heic|heif/i.test(file?.type || '') || /\.hei[cf]$/i.test(file?.name || '');
+  if (heic || /ler a imagem/.test(e.message)) {
+    return 'O aparelho não conseguiu abrir esta foto (formato HEIC do iPhone).\n\nNo iPhone: Ajustes → Câmera → Formatos → escolha "Mais Compatível" e tire a foto de novo.';
+  }
+  if (/quota|espaço|storage|blob|object store|UnknownError/i.test(e.name + ' ' + e.message)) {
+    return 'Não foi possível guardar a foto no aparelho (' + (e.message || e.name) + ').\n\nVerifique se há espaço livre no celular e se o app não está em uma aba anônima. Se continuar, fale com o suporte.';
+  }
+  return 'Erro ao processar a foto: ' + (e.message || e.name) + '\n\nSe continuar, fale com o suporte.';
+}
+
 async function aoEscolherFotos(ev) {
   const files = [...ev.target.files];
   if (!files.length || !S.v || !fotoCat) return;
@@ -1268,14 +1301,15 @@ async function aoEscolherFotos(ev) {
       const pos = exif.pos || vm || GPS.fresh();
       const data = exif.data || agoraISO();
       const r = await processarFoto(file, { estacao: S.v.estacao, gmgNum: S.v.gmgNum, categoria: rotuloCat(cat, S.v), pos, data, tecnico: S.user.nome });
-      await DB.put('fotos', {
+      await guardarFoto({
         id: uid(), vistoriaId: S.v.id, categoria: cat, capturadaEm: data,
         pos: pos ? { lat: pos.lat, lon: pos.lon, acc: pos.acc ?? null, alt: pos.alt ?? null, origem: pos.origem || 'gps' } : null,
-        blob: r.blob, thumb: r.thumb, w: r.w, h: r.h, tamanho: r.blob.size, enviada: false,
-      });
+        thumb: r.thumb, w: r.w, h: r.h, tamanho: r.blob.size, enviada: false,
+      }, r.blob);
       if (!S.v.gps && pos && pos.origem !== 'foto') { S.v.gps = { ...pos, em: data }; salvarVistoria(); atualizarGpsBox(); }
-    } catch (e) { toast('Erro na foto: ' + e.message, 5000); }
+    } catch (e) { console.error('foto', e); await dialogo(explicarErroFoto(e, file)); }
   }
+  ev.target.value = '';
   renderFotos();
 }
 $('#camera').addEventListener('change', aoEscolherFotos);
@@ -1284,8 +1318,9 @@ $('#galeria').addEventListener('change', aoEscolherFotos);
 async function verFoto(id) {
   const f = await DB.get('fotos', id);
   if (!f) return;
-  if (!f.blob && f.enviada && navigator.onLine) return verFotoLocalEnviada(f);
-  const src = f.blob ? URL.createObjectURL(f.blob) : f.thumb;
+  const fb = fotoBlob(f);
+  if (!fb && f.enviada && navigator.onLine) return verFotoLocalEnviada(f);
+  const src = fb ? URL.createObjectURL(fb) : f.thumb;
   const ov = document.createElement('div');
   ov.className = 'overlay';
   ov.dataset.act = 'fecharfoto';
