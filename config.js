@@ -46,7 +46,7 @@ window.APP_CONFIG = {
   SECOES: [
     {
       id: 'sit', titulo: 'Situação do GMG', topo: true, campos: [
-        { k: 'gmg_situacao', l: 'GMG no local', t: 'select', req: true, op: ['Sim', 'Não (retirado Oi)', 'Não (furtado/vandalizado)', 'Local sem acesso (descrever na observação)'] },
+        { k: 'gmg_situacao', l: 'GMG no local', t: 'select', req: true, op: ['Sim', 'Não (retirado Oi)', 'Não (furtado/vandalizado)', 'Local sem acesso / acesso restrito (descrever na observação)'] },
       ]
     },
     { id: 'obs', titulo: 'Observações', campos: [{ k: 'observacoes', l: 'Observações gerais', t: 'textarea' }] },

@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.18.0';
+const VERSAO = '1.18.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -567,21 +567,23 @@ function painel(minhas, statusEst, vs) {
     ini += (n / tot) * C; return out;
   };
   const pizza = `<svg class="pizza" viewBox="0 0 140 140" role="img" aria-label="${feitas} de ${tot} estações vistoriadas; ${com} com GMG, ${sem} sem GMG; faltam ${faltam}">
-      <circle cx="70" cy="70" r="${R}" class="fatia-resto"><title>Faltam: ${faltam}</title></circle>
-      ${fatia(com, 'fatia-com', 'Vistoriadas com GMG')}${fatia(sem, 'fatia-sem', 'Vistoriadas sem GMG')}
+      <circle cx="70" cy="70" r="${R}" class="fatia-resto"><title>A vistoriar: ${faltam - nSemAcesso}</title></circle>
+      ${fatia(com, 'fatia-com', 'Vistoriadas com GMG')}${fatia(sem, 'fatia-sem', 'Vistoriadas sem GMG')}${fatia(nSemAcesso, 'fatia-acesso', 'Sem acesso / acesso restrito')}
       <text x="70" y="68" class="pizza-pct">${pct(feitas, tot)}%</text>
       <text x="70" y="88" class="pizza-sub">vistoriado</text>
     </svg>`;
   const kpi = (n, l, cls = '') => `<div class="kpi ${cls}"><b>${n}</b><span>${l}</span></div>`;
   let html = `<div class="painel-titulo">Vistorias da equipe</div>
-    <div class="kpis">${kpi(tot, 'Estações a vistoriar')}${kpi(feitas, 'Já vistoriadas')}${kpi(com, 'Com GMG no local')}${kpi(faltam, 'Faltam vistoriar', 'kpi-faltam')}</div>
+    <div class="kpis">${kpi(tot, 'Estações a vistoriar')}${kpi(feitas, 'Já vistoriadas')}${kpi(com, 'Com GMG no local')}${kpi(faltam, 'Faltam vistoriar', 'kpi-faltam')}
+      <div class="kpi kpi-acesso"><b>${nSemAcesso}</b><span>Sem acesso / acesso restrito <small>(incluídas em Faltam)</small></span></div></div>
     <div class="pizza-wrap">${pizza}
       <ul class="legenda-pizza">
         <li><i class="sw fatia-com-sw"></i>Com GMG <b>${com}</b></li>
         <li><i class="sw fatia-sem-sw"></i>Sem GMG <b>${sem}</b></li>
-        <li><i class="sw seg0"></i>Faltam <b>${faltam}</b></li>
+        <li><i class="sw fatia-acesso-sw"></i>Sem acesso <b>${nSemAcesso}</b></li>
+        <li><i class="sw seg0"></i>A vistoriar <b>${faltam - nSemAcesso}</b></li>
       </ul></div>
-    <p class="painel-nota">Sem GMG = retirado pela Oi ou furtado/vandalizado.${nExt ? ` Inclui ${nExt} ${nExt === 1 ? 'vistoria informada' : 'vistorias informadas'} no cronograma (fora do app).` : ''}${nSemAcesso ? ` ${nSemAcesso} ${nSemAcesso === 1 ? 'estação teve' : 'estações tiveram'} local sem acesso e ${nSemAcesso === 1 ? 'continua' : 'continuam'} em "Faltam".` : ''}</p>`;
+    <p class="painel-nota">Sem GMG = retirado pela Oi ou furtado/vandalizado.${nExt ? ` Inclui ${nExt} ${nExt === 1 ? 'vistoria informada' : 'vistorias informadas'} no cronograma (fora do app).` : ''}</p>`;
   if (minhas.length) {
     const mf = minhas.filter((e) => statusEst(e)[0] === 'enviada').length;
     html += `<div class="minhas-resumo"><span>Minhas estações</span>

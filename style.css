@@ -241,3 +241,9 @@ input:disabled, select:disabled, textarea:disabled { opacity: 1; background: tra
 .nowrap { white-space: nowrap; }
 .badge.semacesso { background: var(--warn); }
 .item.est.semacesso { border-left-color: var(--warn); }
+/* v1.18.1: sem acesso no painel */
+.kpi.kpi-acesso { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 12px; border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--card)); }
+.kpi.kpi-acesso b { color: var(--warn); }
+.kpi.kpi-acesso small { display: block; font-size: 12px; color: var(--muted); }
+.fatia-acesso { fill: none; stroke: var(--warn); stroke-width: 24; }
+.sw.fatia-acesso-sw { background: var(--warn); }
