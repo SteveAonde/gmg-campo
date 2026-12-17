@@ -239,3 +239,5 @@ input:disabled, select:disabled, textarea:disabled { opacity: 1; background: tra
 .suporte-login { margin: 14px 0 0; text-align: center; font-size: 14px; }
 .suporte-login a { color: var(--pri); font-weight: 600; }
 .nowrap { white-space: nowrap; }
+.badge.semacesso { background: var(--warn); }
+.item.est.semacesso { border-left-color: var(--warn); }

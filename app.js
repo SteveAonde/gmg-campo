@@ -4,7 +4,7 @@
  * (via Apps Script) quando houver internet. */
 
 const CFG = window.APP_CONFIG;
-const VERSAO = '1.17.1';
+const VERSAO = '1.18.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -398,7 +398,7 @@ function montarPayloadVistoria(v) {
     conf.push({ k: it.k + '_sit', l: `${it.l} – situação`, v: SIT[st] || '' });
   }
   const corr = correcoes(v);
-  conf.push({ k: 'conf_corr', l: 'Correções', v: gmgAusente(v) ? 'Não se aplica (GMG ausente)' : corr.length ? corr.join(' | ') : 'Nenhuma' });
+  conf.push({ k: 'conf_corr', l: 'Correções', v: semAcesso(v) ? 'Não se aplica (local sem acesso)' : gmgAusente(v) ? 'Não se aplica (GMG ausente)' : corr.length ? corr.join(' | ') : 'Nenhuma' });
   campos.unshift(...conf);
   campos.push({ k: 'gps_origem', l: 'Origem das coordenadas', v: v.gps ? (v.gps.manual ? 'Informada manualmente' : 'GPS do aparelho') : '' });
   return {
@@ -556,6 +556,7 @@ function painel(minhas, statusEst, vs) {
   const tot = S.estacoes.length;
   const feitasL = S.estacoes.filter((e) => peloApp(e) || e.ext);
   const nExt = feitasL.filter((e) => !peloApp(e)).length;
+  const nSemAcesso = S.estacoes.filter((e) => statusEst(e)[0] === 'semacesso').length;
   const feitas = feitasL.length, com = feitasL.filter(comGmg).length, sem = feitas - com, faltam = tot - feitas;
   // Pizza em anel: com GMG · sem GMG · faltam (trilho)
   const R = 52, C = 2 * Math.PI * R;
@@ -580,7 +581,7 @@ function painel(minhas, statusEst, vs) {
         <li><i class="sw fatia-sem-sw"></i>Sem GMG <b>${sem}</b></li>
         <li><i class="sw seg0"></i>Faltam <b>${faltam}</b></li>
       </ul></div>
-    <p class="painel-nota">Sem GMG = retirado pela Oi ou furtado/vandalizado.${nExt ? ` Inclui ${nExt} ${nExt === 1 ? 'vistoria informada' : 'vistorias informadas'} no cronograma (fora do app).` : ''}</p>`;
+    <p class="painel-nota">Sem GMG = retirado pela Oi ou furtado/vandalizado.${nExt ? ` Inclui ${nExt} ${nExt === 1 ? 'vistoria informada' : 'vistorias informadas'} no cronograma (fora do app).` : ''}${nSemAcesso ? ` ${nSemAcesso} ${nSemAcesso === 1 ? 'estação teve' : 'estações tiveram'} local sem acesso e ${nSemAcesso === 1 ? 'continua' : 'continuam'} em "Faltam".` : ''}</p>`;
   if (minhas.length) {
     const mf = minhas.filter((e) => statusEst(e)[0] === 'enviada').length;
     html += `<div class="minhas-resumo"><span>Minhas estações</span>
@@ -633,10 +634,14 @@ async function renderHome() {
     .sort((a, b) => dataBR(a.data).localeCompare(dataBR(b.data)) || a.id.localeCompare(b.id));
   const statusEst = (e) => {
     const lv = vs.filter((v) => v.estacao === e.id);
-    const feitosSet = new Set([...lv.filter((v) => v.status === 'enviada').map((v) => Number(v.gmgNum)), ...(e.feitos || []).map((f) => Number(f.n))]);
+    const okLocal = lv.filter((v) => v.status === 'enviada' && !semAcesso(v));
+    const okPlan = (e.feitos || []).filter((f) => !SEM_ACESSO.test(f.sit || ''));
+    const feitosSet = new Set([...okLocal.map((v) => Number(v.gmgNum)), ...okPlan.map((f) => Number(f.n))]);
     const env = feitosSet.size;
     const qtd = e.qtd || 1;
     if (env >= qtd) return ['enviada', 'Concluída'];
+    const tentou = lv.some((v) => v.status === 'enviada' && semAcesso(v)) || (e.feitos || []).some((f) => SEM_ACESSO.test(f.sit || ''));
+    if (tentou && !lv.some((v) => v.status !== 'enviada')) return ['semacesso', 'Sem acesso'];
     if (lv.some((v) => v.status === 'pendente')) return ['pendente', 'A enviar'];
     if (lv.some((v) => v.status === 'rascunho')) return ['rascunho', 'Em andamento'];
     if (env) return ['pendente', `${env}/${qtd} GMG`];
@@ -809,7 +814,7 @@ function renderConf() {
   const temBase = !!baseGmg(v);
   if (gmgAusente(v)) {
     el.innerHTML = `<h2 class="mt0">Conferência com a planilha</h2>
-      <p class="aviso">GMG não está mais no local: a conferência não é necessária. Registre nas fotos o local onde ficava ou a carcaça, e descreva em Observações.</p>`;
+      <p class="aviso">${semAcesso(v) ? 'Local sem acesso: a conferência não é necessária. Descreva o motivo em Observações e, se possível, fotografe a fachada ou o acesso.' : 'GMG não está mais no local: a conferência não é necessária. Registre nas fotos o local onde ficava ou a carcaça, e descreva em Observações.'}</p>`;
     return;
   }
   const semBase = !S.estacoes.some((e) => e.gmgs && e.gmgs.length)
@@ -968,7 +973,8 @@ function grupoPasta(catK) {
 function registroExistente() {
   if (!S.v || S.v.status !== 'rascunho' || S.v.novaConfirmada || S.v.reaberta || !estacaoEscolhida()) return null;   // reaberta = é a própria vistoria registrada
   const e = S.estMap.get(S.v.estacao);
-  const f = (e?.feitos || []).find((x) => Number(x.n) === Number(S.v.gmgNum));
+  const doGmg = (e?.feitos || []).filter((x) => Number(x.n) === Number(S.v.gmgNum));
+  const f = doGmg.find((x) => !SEM_ACESSO.test(x.sit || '')) || doGmg[doGmg.length - 1];
   return f ? { e, f } : null;
 }
 
@@ -985,17 +991,19 @@ function atualizarBloqueio() {
     if (reg) {
       const { e, f } = reg;
       const qtd = e.qtd || 1;
-      const feitosN = new Set((e.feitos || []).map((x) => Number(x.n)));
+      const feitosN = new Set((e.feitos || []).filter((x) => !SEM_ACESSO.test(x.sit || '')).map((x) => Number(x.n)));
       const pendenteN = [...Array(qtd)].map((_, i) => i + 1).find((n) => !feitosN.has(n));
       al.innerHTML = `<div class="alerta-feita" role="alert">
-        <div class="af-titulo">⚠ Estação já vistoriada</div>
-        <div class="af-linha">${qtd > 1 ? `GMG ${f.n} vistoriado` : 'Vistoriado'} por</div>
+        <div class="af-titulo">${SEM_ACESSO.test(f.sit || '') ? '⚠ Tentativa anterior: local sem acesso' : '⚠ Estação já vistoriada'}</div>
+        <div class="af-linha">${SEM_ACESSO.test(f.sit || '') ? 'Tentativa' : qtd > 1 ? `GMG ${f.n} vistoriado` : 'Vistoriado'} por</div>
         <div class="af-quem">${esc(f.tec || 'técnico não informado')}</div>
         ${f.em ? `<div class="af-linha">em <b>${esc(String(f.em).slice(0, 16))}</b></div>` : ''}
-        <div class="af-botoes">
+        <div class="af-botoes">${SEM_ACESSO.test(f.sit || '') ? `
+          <button class="btn primary big" data-act="nova-direta">Fazer nova vistoria</button>
+          <button class="btn ghost" data-act="verconcluida" data-est="${esc(e.id)}" data-n="${f.n}">👁 Ver tentativa anterior</button>` : `
           <button class="btn primary big" data-act="verconcluida" data-est="${esc(e.id)}" data-n="${f.n}">👁 Visualizar vistoria</button>
           ${pendenteN ? `<button class="btn big" data-act="trocargmg" data-n="${pendenteN}">Vistoriar GMG ${pendenteN}</button>` : ''}
-          <button class="btn ghost" data-act="nova-confirmada">Fazer nova vistoria</button>
+          <button class="btn ghost" data-act="nova-confirmada">Fazer nova vistoria</button>`}
         </div></div>`;
     }
   }
@@ -1058,10 +1066,13 @@ const SIT_OPS = CFG.SECOES.flatMap((s) => s.campos).find((c) => c.k === 'gmg_sit
 const SIT_ANTIGA = { 'Sim, GMG presente': 'Sim', 'Não – GMG removido (só o local)': 'Não (retirado Oi)', 'Só a carcaça / sucata': 'Não (furtado/vandalizado)' };
 function migrarSituacao(v) { const x = v?.dados?.gmg_situacao; if (x && SIT_ANTIGA[x]) v.dados.gmg_situacao = SIT_ANTIGA[x]; return v; }
 function gmgAusente(v) { const x = v.dados.gmg_situacao; return !!x && !/^Sim/.test(x); }
+// "Local sem acesso": tentativa registrada, mas a estação continua a vistoriar
+const SEM_ACESSO = /^Local sem acesso/i;
+function semAcesso(v) { return SEM_ACESSO.test(v?.dados?.gmg_situacao || ''); }
 function fotoObrigatoria(cat, v) {
   return !!cat.req && !(cat.soPresente && gmgAusente(v));
 }
-function rotuloFoto(cat, v) { return gmgAusente(v) && cat.lSem ? cat.lSem : cat.l; }
+function rotuloFoto(cat, v) { return semAcesso(v) && cat.lAcesso ? cat.lAcesso : gmgAusente(v) && cat.lSem ? cat.lSem : cat.l; }
 function rotuloCat(k, v) { const c = CFG.FOTOS.find((x) => x.k === k); return c ? rotuloFoto(c, v) : (CAT_LABEL[k] || k); }
 
 function validar(v, fotos) {
@@ -1081,6 +1092,7 @@ function validar(v, fotos) {
   }
   const avisos = [];
   if (!v.gps) faltas.push('Coordenadas da estação (GPS ou informadas manualmente)');
+  if (semAcesso(v) && !String(v.dados.observacoes || '').trim()) faltas.push('Observações: descreva por que não houve acesso ao local');
   for (const cat of CFG.FOTOS) if (fotoObrigatoria(cat, v) && !fotos.some((f) => f.categoria === cat.k) && !(v.fotosServidor || []).some((f) => f.k === cat.k)) faltas.push('Foto: ' + rotuloFoto(cat, v));
   return { faltas, avisos };
 }
@@ -1101,7 +1113,7 @@ document.addEventListener('click', async (ev) => {
         const r = lv.find((v) => v.status === 'rascunho');
         if (r) return abrirVistoria(r.id);
         const e = S.estMap.get(id);
-        const feitos = new Set([...lv.filter((v) => v.status !== 'rascunho').map((v) => Number(v.gmgNum)), ...(e?.feitos || []).map((f) => Number(f.n))]);
+        const feitos = new Set([...lv.filter((v) => v.status !== 'rascunho' && !semAcesso(v)).map((v) => Number(v.gmgNum)), ...(e?.feitos || []).filter((f) => !SEM_ACESSO.test(f.sit || '')).map((f) => Number(f.n))]);
         let n = 1;
         while (feitos.has(n) && n < (e?.qtd || 1)) n++;
         if (feitos.has(n)) {
@@ -1140,6 +1152,9 @@ document.addEventListener('click', async (ev) => {
         return abrirConcluida(b.dataset.est, Number(b.dataset.n) || 1);
       }
       case 'versrv': return verFotoServidor(b.dataset.id);
+      case 'nova-direta':
+        S.v.novaConfirmada = true; salvarVistoria(); atualizarBloqueio(); atualizarEstInfo(); renderFotos();
+        return;
       case 'nova-confirmada':
         if (!await dialogo('Fazer uma nova vistoria desta estação? Ela será registrada em uma nova linha na planilha. Para corrigir a vistoria existente, use "Visualizar" e depois "Reabrir para edição".', { ok: 'Fazer nova vistoria', cancelar: 'Voltar' })) return;
         S.v.novaConfirmada = true; salvarVistoria(); atualizarBloqueio(); atualizarEstInfo(); renderFotos();

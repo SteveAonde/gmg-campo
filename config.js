@@ -46,7 +46,7 @@ window.APP_CONFIG = {
   SECOES: [
     {
       id: 'sit', titulo: 'Situação do GMG', topo: true, campos: [
-        { k: 'gmg_situacao', l: 'GMG no local', t: 'select', req: true, op: ['Sim', 'Não (retirado Oi)', 'Não (furtado/vandalizado)'] },
+        { k: 'gmg_situacao', l: 'GMG no local', t: 'select', req: true, op: ['Sim', 'Não (retirado Oi)', 'Não (furtado/vandalizado)', 'Local sem acesso (descrever na observação)'] },
       ]
     },
     { id: 'obs', titulo: 'Observações', campos: [{ k: 'observacoes', l: 'Observações gerais', t: 'textarea' }] },
@@ -64,7 +64,7 @@ window.APP_CONFIG = {
   // grupo = grupo/pasta da foto · lSem = texto quando não há mais GMG no local
   // alias = nomes antigos da categoria (para reconhecer fotos já enviadas)
   FOTOS: [
-    { k: 'visao_geral', grupo: 'gmg', l: 'GMG – visão geral', lSem: 'Local onde ficava o GMG / carcaça que sobrou' },
+    { k: 'visao_geral', grupo: 'gmg', l: 'GMG – visão geral', lSem: 'Local onde ficava o GMG / carcaça que sobrou', lAcesso: 'Fachada / acesso da estação' },
     { k: 'placa_gmg', grupo: 'gmg', l: 'Placa de identificação do GMG' },
     { k: 'placa_motor', grupo: 'gmg', l: 'Placa do motor' },
     { k: 'tanque', grupo: 'gmg', l: 'Tanque de combustível (se ainda existir)', alias: ['Tanque de combustível'] },
